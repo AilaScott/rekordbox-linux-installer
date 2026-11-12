@@ -1,0 +1,3 @@
+# Globals are defined in lib/common.sh and consumed by the other sourced files,
+# so ShellCheck cannot see every use from a single file.
+disable=SC2034

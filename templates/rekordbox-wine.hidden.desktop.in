@@ -1,0 +1,7 @@
+# Managed by rekordbox-linux-installer.
+[Desktop Entry]
+Type=Application
+Name=rekordbox (Wine)
+Comment=Hidden duplicate of the installer-managed rekordbox entry
+Hidden=true
+X-Rekordbox-Linux-Installer=true

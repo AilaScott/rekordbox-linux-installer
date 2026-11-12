@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Managed by rekordbox-linux-installer.
+# Re-run install.sh --repair to regenerate this file.
+#
+# This wrapper exists so the desktop entry never points at Wine directly. The
+# native runner is the package's own launcher, which executes the Wine bundled
+# inside the package; the Docker runner is lewinfox's run.sh.
+set -euo pipefail
+
+RUNNER="__RUNNER__"
+SUPPORT_DIR="__SUPPORT_DIR__"
+
+if [[ ! -x $RUNNER ]]; then
+    printf 'rekordbox: launcher missing or not executable: %s\n' "$RUNNER" >&2
+    printf 'Re-run the installer to repair it: %s/install.sh --repair\n' "$SUPPORT_DIR" >&2
+    exit 1
+fi
+
+exec "$RUNNER" "$@"

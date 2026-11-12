@@ -1,0 +1,5 @@
+# Managed by rekordbox-linux-installer.
+# Vendor-wide fallback for the Docker backend, matching upstream's rule.
+# No GROUP=: uaccess grants the active seat's user an ACL without requiring a
+# group that may not exist on this distribution.
+KERNEL=="hidraw*", ATTRS{idVendor}=="__VID__", MODE="0660", TAG+="uaccess"

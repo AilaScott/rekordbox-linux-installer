@@ -1,0 +1,261 @@
+#!/usr/bin/env bash
+# shellcheck shell=bash
+# Post-install verification. Read-only: --repair exists for fixing things.
+
+[[ -n ${_RBR_VERIFY_SH:-} ]] && return 0
+_RBR_VERIFY_SH=1
+
+package_version() {
+    local backend=$1
+    case $backend in
+        arch)
+            if pacman -Q rekordbox-wine-git >/dev/null 2>&1; then
+                pacman -Q rekordbox-wine-git 2>/dev/null | awk '{print $2}'
+            elif pacman -Q rekordbox-wine >/dev/null 2>&1; then
+                pacman -Q rekordbox-wine 2>/dev/null | awk '{print $2}'
+            fi
+            ;;
+        debian)
+            dpkg-query -W -f='${Version}' rekordbox-wine 2>/dev/null || true
+            ;;
+        fedora)
+            rpm -q --qf '%{VERSION}-%{RELEASE}' rekordbox-wine 2>/dev/null || true
+            ;;
+        docker)
+            docker image inspect -f '{{.Id}}' rekordbox-wine 2>/dev/null | cut -c1-12 || true
+            ;;
+    esac
+}
+
+verify_package() {
+    local backend=$1 version
+    case $backend in
+        arch)
+            if is_arch_installed; then
+                version=$(package_version arch)
+                pass "rekordbox-wine package installed${version:+ ($version)}"
+            else
+                fail "rekordbox-wine is not installed by pacman"
+            fi
+            ;;
+        debian)
+            if is_debian_installed; then
+                version=$(package_version debian)
+                pass "rekordbox-wine package installed${version:+ ($version)}"
+            else
+                fail "rekordbox-wine is not installed by dpkg"
+            fi
+            ;;
+        fedora)
+            if is_fedora_installed; then
+                version=$(package_version fedora)
+                pass "rekordbox-wine package installed${version:+ ($version)}"
+            else
+                fail "rekordbox-wine is not installed by rpm"
+            fi
+            ;;
+        docker)
+            if is_docker_installed; then
+                version=$(package_version docker)
+                pass "Docker image rekordbox-wine present${version:+ ($version)}"
+            else
+                fail "Docker image rekordbox-wine is missing"
+            fi
+            ;;
+    esac
+
+    if [[ $backend == docker ]]; then
+        if ((DRY_RUN)); then
+            printf '%s+%s docker run --rm --entrypoint /usr/share/rekordbox-wine/bin/rbw-runtime-check rekordbox-wine\n' \
+                "$C_DIM" "$C_RESET"
+        elif docker run --rm --entrypoint /usr/share/rekordbox-wine/bin/rbw-runtime-check \
+            rekordbox-wine >/dev/null 2>&1; then
+            pass "the container's Wine runtime still resolves its system libraries"
+        else
+            fail "the container's Wine runtime cannot resolve its system libraries"
+            note "Rebuild the image: install.sh --backend docker --reinstall"
+        fi
+    elif [[ -x /usr/share/rekordbox-wine/bin/rbw-runtime-check ]]; then
+        if /usr/share/rekordbox-wine/bin/rbw-runtime-check; then
+            pass "the bundled Wine runtime still resolves its system libraries"
+        else
+            fail "the bundled Wine runtime cannot resolve its system libraries"
+            note "Reinstall the rekordbox-wine package."
+        fi
+    else
+        warn "rbw-runtime-check is missing; cannot confirm the Wine runtime's libraries"
+    fi
+}
+
+verify_launcher() {
+    local backend=$1 exe
+    if [[ ! -x $WRAPPER ]]; then
+        fail "wrapper missing or not executable: $WRAPPER"
+    else
+        pass "wrapper present: $WRAPPER"
+    fi
+
+    exe=$(rekordbox_exe_path)
+    if [[ -z $exe ]]; then
+        warn "rekordbox itself is not installed in the prefix yet"
+        note "Next step: $WRAPPER --install"
+        return 0
+    fi
+
+    if ((DRY_RUN)); then
+        if [[ $backend == docker ]]; then
+            printf '%s+%s %q --check\n' "$C_DIM" "$C_RESET" "$SUPPORT_DIR/upstream/rekordbox-linux/run.sh"
+        else
+            printf '%s+%s /usr/bin/rekordbox-wine --check\n' "$C_DIM" "$C_RESET"
+        fi
+        return 0
+    fi
+
+    if [[ $backend == docker ]]; then
+        if "$SUPPORT_DIR/upstream/rekordbox-linux/run.sh" --check; then
+            pass "the container health check passed"
+        else
+            fail "run.sh --check reported problems (see above)"
+        fi
+    else
+        if /usr/bin/rekordbox-wine --check; then
+            pass "rekordbox-wine --check passed"
+        else
+            fail "rekordbox-wine --check reported problems (see above)"
+        fi
+    fi
+}
+
+verify_controller() {
+    local existing node acl
+    if [[ -n $CONTROLLER_VID_PID ]]; then
+        if existing=$(find_covering_rule "${CONTROLLER_VID_PID%%:*}" "${CONTROLLER_VID_PID##*:}"); then
+            pass "$CONTROLLER_VID_PID is covered by $existing"
+        else
+            warn "no udev rule covers $CONTROLLER_VID_PID yet"
+        fi
+    elif existing=$(find_covering_rule 2b73); then
+        pass "Pioneer/AlphaTheta controllers are covered by $existing"
+    else
+        warn "no Pioneer/AlphaTheta udev rule found"
+        note "Controllers may still work if the distribution grants hidraw access another way."
+    fi
+
+    node=$(compgen -G '/dev/hidraw*' | head -1 || true)
+    if [[ -z $node ]]; then
+        note "no /dev/hidraw* device present; connect the controller to test it"
+        return 0
+    fi
+
+    pass "HID node present: $node"
+    if command -v getfacl >/dev/null 2>&1; then
+        acl=$(getfacl -p "$node" 2>/dev/null | grep -E "^user:${USER}:|^group:audio" | head -1 || true)
+        if [[ -n $acl ]]; then
+            pass "HID access: $acl"
+        else
+            warn "no ACL for $USER on $node"
+            note "Replug the controller, or check 'ls -l $node'."
+        fi
+    fi
+}
+
+verify_desktop() {
+    local entry="$APPS_DIR/rekordbox.desktop" hidden="$APPS_DIR/rekordbox-wine.desktop" exec_value
+    if [[ ! -f $entry ]]; then
+        fail "desktop entry missing: $entry"
+        return 0
+    fi
+    exec_value=$(desktop_exec_value "$entry" || true)
+    if [[ $exec_value == "$WRAPPER" ]]; then
+        pass "desktop entry launches the wrapper"
+    else
+        fail "desktop entry launches '${exec_value:-nothing}', not the wrapper"
+    fi
+    if [[ -f $hidden ]] && grep -qx 'Hidden=true' "$hidden"; then
+        pass "upstream's duplicate menu entry is hidden"
+    else
+        warn "upstream's duplicate menu entry is not hidden; the menu may show two rekordbox entries"
+    fi
+}
+
+verify_usb_export() {
+    local base pdb="" checker="" out
+    for base in "/run/media/$USER" "/media/$USER" /mnt; do
+        [[ -d $base ]] || continue
+        pdb=$(find "$base" -maxdepth 5 -path '*/PIONEER/rekordbox/export.pdb' -print -quit 2>/dev/null || true)
+        [[ -n $pdb ]] && break
+    done
+    if [[ -z $pdb ]]; then
+        note "no exported USB stick mounted; skipping export.pdb validation"
+        return 0
+    fi
+
+    if [[ -x /usr/share/rekordbox-wine/bin/pdbcheck.py ]]; then
+        checker=/usr/share/rekordbox-wine/bin/pdbcheck.py
+    elif [[ -x "$SUPPORT_DIR/bin/pdbcheck.py" ]]; then
+        checker="$SUPPORT_DIR/bin/pdbcheck.py"
+    fi
+
+    if [[ -z $checker ]]; then
+        warn "export.pdb found at $pdb, but pdbcheck.py is not available"
+        return 0
+    fi
+
+    if ((DRY_RUN)); then
+        printf '%s+%s python3 %q %q\n' "$C_DIM" "$C_RESET" "$checker" "$pdb"
+        return 0
+    fi
+
+    out=$(python3 "$checker" "$pdb" 2>&1 || true)
+    printf '%s\n' "$out"
+    if [[ $out == *"VERDICT: structurally sound"* ]]; then
+        pass "export.pdb is structurally sound: $pdb"
+    else
+        fail "export.pdb did not pass structural validation: $pdb"
+    fi
+}
+
+print_caveats() {
+    hdr "Known limitations"
+    note "Controller: measured on a DDJ-400 only. The FLX4 (2b73:0045) is class-compliant"
+    note "and likely to work, but it is NOT confirmed. Other hardware is untested."
+    note "USB export: the database is validated structurally by pdbcheck.py. No exported"
+    note "stick has been read by a real CDJ, so export remains UNVALIDATED on hardware."
+    note "USB media: rekordbox accepts FAT32 only. exFAT is rejected as badly formatted."
+}
+
+verify_main() {
+    reset_fail_count
+    hdr "Verification"
+    if ((DRY_RUN)); then
+        note "Would verify: package, bundled Wine runtime, launcher, controller"
+        note "HID access, desktop entry, and export.pdb if a stick is mounted."
+        print_caveats
+        return 0
+    fi
+    local backend=$DISTRO_BACKEND
+    [[ -n $backend ]] || backend=$(read_state backend)
+    backend=${backend:-arch}
+
+    info "Host:     ${HOST_NAME:-unknown}"
+    info "Backend:  $backend"
+    info "Upstream: $(read_state upstream_ref) $(read_state commit)"
+
+    verify_package "$backend"
+    verify_launcher "$backend"
+    verify_controller
+    verify_desktop
+    verify_usb_export
+
+    hdr "Summary"
+    if ((FAIL_COUNT == 0)); then
+        pass "all required checks passed"
+    else
+        fail "$FAIL_COUNT required check(s) failed"
+    fi
+    if [[ -n ${LOG_FILE:-} ]]; then
+        info "Full log: $LOG_FILE"
+    fi
+    print_caveats
+    ((FAIL_COUNT == 0))
+}

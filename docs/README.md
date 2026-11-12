@@ -1,0 +1,294 @@
+# rekordbox on Linux
+
+Run Pioneer DJ's rekordbox on Linux through an isolated, patched Wine—without
+installing, modifying, or even calling your distribution's Wine.
+
+This installer is a thin orchestrator. The Wine patches, the package, and the
+launcher come from [MrNorm/rekordbox-wine]; the container image comes from
+[lewinfox/rekordbox-linux]. This repository only decides which of those fits
+your host, runs the right build, and wires up the launcher, the menu entry, and
+controller access.
+
+[MrNorm/rekordbox-wine]: https://github.com/MrNorm/rekordbox-wine
+[lewinfox/rekordbox-linux]: https://github.com/lewinfox/rekordbox-linux
+
+---
+
+## Before you start: the two caveats that matter
+
+- **Controllers are only confirmed on a DDJ-400.** The FLX4 (`2b73:0045`) is
+  class-compliant and very likely to work, but nobody has confirmed it. Other
+  hardware is untested. The installer deliberately does not hardcode a DDJ-400
+  product ID, and treats controller setup as optional.
+- **USB export has never been read by a real CDJ.** Exported sticks are
+  validated *structurally* with upstream's `pdbcheck.py`. That catches corrupt
+  databases; it does not prove a CDJ will accept the stick.
+
+Both caveats are printed again at the end of every install and verification.
+
+---
+
+## What it installs
+
+| Piece | Native (Arch / Debian / Fedora) | Docker fallback |
+|---|---|---|
+| Runtime | MrNorm's package, with Wine **inside the package** | `rekordbox-wine` image from lewinfox |
+| Launcher | `/usr/bin/rekordbox-wine` | `run.sh` from the checkout |
+| Wrapper | `~/.local/bin/rekordbox` | same |
+| Menu entry | `~/.local/share/applications/rekordbox.desktop` | same |
+| Controller access | upstream's vendor-wide udev rule, plus a per-device rule if you ask | per-device rule written on the host |
+| Support files | `~/.local/share/rekordbox-linux-installer` | same, plus the checkout |
+
+System Wine is never used. The wrapper execs either the package's own launcher
+or `run.sh`, and the `.desktop` `Exec` always points at the wrapper—never at
+`wine`.
+
+## Requirements
+
+| Backend | Detected by | Needs | First install takes |
+|---|---|---|---|
+| Arch | `pacman` | `curl` (the release installer handles the rest) | 2–5 min |
+| Debian/Ubuntu | `apt-get` | `git`, `curl`, build tools (installed for you) | 20–60 min |
+| Fedora | `dnf` | `git`, `curl`, `rpm-build` (installed for you) | 20–60 min |
+| Docker | `docker` | `docker`, `make`, `git`, a reachable daemon, `/dev/snd` | 15–30 min |
+
+The Debian and Fedora timings are real: those paths compile the pinned Wine
+from source. On Arch the default path downloads upstream's prebuilt,
+SHA256-verified package, so it is fast. `--from-source` is available there if
+you want to build it yourself.
+
+## Quick start
+
+```sh
+git clone https://github.com/<you>/rekordbox-linux-installer.git
+cd rekordbox-linux-installer
+
+./install.sh --dry-run     # see every command it would run, change nothing
+./install.sh               # do it
+```
+
+The installer runs as your user. It uses `sudo` only to install packages and to
+write module and udev configuration under `/etc`.
+
+When it finishes, launch rekordbox from your application menu, or run:
+
+```sh
+rekordbox
+```
+
+### If `~/.local/bin` is not on your `PATH`
+
+The installer warns about this. Either add it:
+
+```sh
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+```
+
+or call the wrapper by its full path: `~/.local/bin/rekordbox`.
+
+---
+
+## How the host is chosen
+
+Detection order is `pacman` → `apt-get` → `dnf` → Docker, because the package
+manager is a more reliable signal than the distribution name. Manjaro, Pop!\_OS,
+Nobara and friends inherit the right parent automatically.
+
+The installer also classifies how far outside upstream's tested matrix your host
+is, and changes how hard it argues with you:
+
+| Tier | Meaning | Behaviour |
+|---|---|---|
+| Verified | In upstream's CI (Arch, Debian 13, Fedora 43) | Proceeds |
+| Expected | Same generation, untested (Ubuntu 24.04+, Fedora 44+, Arch derivatives) | Warns, asks once |
+| Plausible | Older or unknown base (Ubuntu 22.04, Debian 12, derivatives) | Offers Docker, or `--force` |
+| Too old | Below what the Wine runtime supports | Requires Docker or `--force` |
+
+Immutable Fedora hosts (`rpm-ostree`, e.g. Silverblue, Bazzite, Nobara) are
+treated as plausible: a layered package may not survive an image update, so
+Docker is the better answer there.
+
+`--backend arch|debian|fedora|docker` overrides detection entirely.
+
+---
+
+## Controllers
+
+Upstream's package ships a vendor-wide rule for Pioneer/AlphaTheta
+(`idVendor 2b73`). Every Pioneer controller is covered by it, including the
+FLX4, with no configuration. The installer detects that rule and leaves it
+alone.
+
+Pass a VID:PID when your controller is not covered—a different vendor, a
+distro without the package's rule, or the Docker path where nothing is installed
+system-wide:
+
+```sh
+./install.sh --controller-vid-pid 2b73:0045
+```
+
+That writes `/etc/udev/rules.d/60-rekordbox-controller-2b73-0045.rules`. The
+`60-` prefix is load-bearing: systemd applies `TAG+="uaccess"` in
+`73-seat-late.rules`, so a rule numbered above 73 parses cleanly and grants
+nothing. Upstream shipped a `99-` rule for a while and it silently did nothing.
+
+After the rule is written, unplug and replug the controller. Under Docker, plug
+it in **before** launching: the container only sees devices present at start
+(sticks plugged in later are fine—`devmirror` mirrors those).
+
+## USB export
+
+rekordbox accepts **FAT32 only**. Wine cannot report an exFAT volume as a valid
+removable drive, so rekordbox rejects it as badly formatted. The installer
+warns if it sees a non-FAT32 removable drive mounted, but it will not format
+anything—back up and reformat yourself, deliberately.
+
+After exporting, verification runs `pdbcheck.py` against any mounted
+`PIONEER/rekordbox/export.pdb` and reports whether the database is structurally
+sound. Remember the caveat above: that is not a CDJ test.
+
+---
+
+## Installing rekordbox itself
+
+The package contains rekordbox's Wine runtime, not rekordbox. The installer
+offers to download and install rekordbox at the end (~660 MB, no account needed
+to install), or you can do it later:
+
+```sh
+rekordbox --install          # choose a version
+rekordbox --install --latest # newest, no questions
+```
+
+`--install-rekordbox` makes the installer do it without asking, which is useful
+for unattended runs. Under `--non-interactive` the download is skipped unless
+you pass that flag.
+
+## Everyday commands
+
+```sh
+rekordbox              # launch
+rekordbox --check      # report problems, change nothing
+rekordbox --setup      # re-run Wine configuration in the prefix
+```
+
+Installer commands:
+
+```sh
+./install.sh --preflight   # checks only, print the verdict
+./install.sh --verify      # verify an existing installation
+./install.sh --repair      # rewrite wrapper, menu entry, and udev rule
+./install.sh --reinstall   # install again
+./install.sh --uninstall   # remove what this installer created
+```
+
+Re-running `./install.sh` on an installed system offers verify / repair /
+reinstall / cancel instead of silently reinstalling.
+
+---
+
+## Troubleshooting
+
+**The menu shows two rekordbox entries.**
+Upstream installs a system-wide `rekordbox (Wine)` entry. The installer hides it
+with a user-level `rekordbox-wine.desktop` containing `Hidden=true`. If you had
+your own customised entry with that name, it is left untouched and the duplicate
+stays. Delete your customised file, or run `./install.sh --repair`.
+
+**The controller does nothing.**
+Check that a rule covers it:
+
+```sh
+ls /etc/udev/rules.d/ /usr/lib/udev/rules.d/ | grep -i pioneer
+```
+
+Then replug. Under Docker, the controller must be connected before launching.
+Also check that `snd_seq_dummy` is not loaded—its MIDI loopback can shadow the
+controller:
+
+```sh
+grep snd_seq_dummy /proc/modules
+sudo modprobe -r snd_seq_dummy
+```
+
+**No audio from the controller's outputs.**
+Wine talks to ALSA directly while PipeWire owns the device. Upstream's shipped
+configuration is verified on a DDJ-400 with PC MASTER OUT; other paths are
+untested. Check `pw-cli list-objects | grep -i -e flx4 -e ddj` to confirm
+PipeWire sees the interface.
+
+**`rekordbox --check` fails.**
+It exits non-zero before rekordbox itself is installed—that is expected. Use
+`--verify` for the package-level check (`rbw-runtime-check`) instead. Once
+rekordbox is installed, `--check` verifies the patches.
+
+**The menu entry launches nothing.**
+Run `./install.sh --repair`. It rewrites the wrapper and the entry, and backs up
+anything it replaces.
+
+**Docker: "permission denied" on `/dev/snd` or the daemon.**
+The installer checks both before it commits to the Docker path. Add yourself to
+the `docker` group and log in again, and confirm `/dev/snd` exists.
+
+**Streaming logins (SoundCloud, Beatport) say "reinstall rekordbox".**
+Those need Microsoft Edge WebView2 inside the prefix. In the Docker checkout:
+
+```sh
+cd ~/.local/share/rekordbox-linux-installer/upstream/rekordbox-linux
+make webview2
+```
+
+Spotify logins are a known upstream limitation; see lewinfox's README.
+
+**A build failed halfway.**
+Re-run the same command. Checkouts are cleaned before reuse, so a half-staged
+`debian/` or `build/` directory from an interrupted run is removed. Full logs
+are at `~/.cache/rekordbox-linux-installer/install.log`.
+
+---
+
+## Uninstall
+
+```sh
+./install.sh --uninstall
+```
+
+This removes the wrapper, both desktop entries, the support files under
+`~/.local/share/rekordbox-linux-installer`, and any udev rule this installer
+created. It does **not** remove:
+
+- the `rekordbox-wine` package (the installer prints the command for your
+  package manager),
+- the Docker image (it prints `docker image rm rekordbox-wine`),
+- your rekordbox library, which lives in
+  `~/.local/share/rekordbox-wine/prefix`.
+
+That last one is your music database. Delete it yourself only if you mean it.
+
+---
+
+## Development
+
+```sh
+bash tests/all.sh            # every suite below, in order
+bash tests/shellcheck.sh     # ShellCheck at style level; skips if not installed
+bash tests/detect.sh         # host tiering against synthetic os-release files
+bash tests/integration.sh    # support tree, wrapper, menu entries, uninstall
+bash tests/dry-run.sh        # every backend, fake HOME, poisoned wine/sudo
+```
+
+Every suite uses a temporary `HOME`, so it is safe on a working machine.
+`tests/dry-run.sh` puts fake `wine` and `sudo` shims on `PATH` that exit 99 and
+record the call, then asserts neither was invoked and that `--dry-run` created
+no files under `HOME`. `tests/integration.sh` writes the real files and then
+removes them, but under its own temporary `HOME`.
+
+---
+
+## Licence and provenance
+
+This installer is a small orchestration layer; the work that makes rekordbox
+run on Linux belongs to MrNorm and lewinfox. Nothing third-party is vendored
+here. The packager pulls wine-staging (LGPL), MrNorm's patches (LGPL-2.1/MIT),
+and Microsoft's core fonts (their EULA). rekordbox itself is Pioneer DJ's
+software and is downloaded at your request from rekordbox.com.

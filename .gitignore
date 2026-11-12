@@ -1,0 +1,7 @@
+# Installer logs and backups (tests use temporary directories).
+*.log
+*.bak
+
+# Editor and OS noise.
+.DS_Store
+*.swp

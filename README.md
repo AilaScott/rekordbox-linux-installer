@@ -1,0 +1,28 @@
+# rekordbox-linux-installer
+
+Install Pioneer DJ's rekordbox on Linux through an isolated, patched Wine—without
+touching your distribution's Wine.
+
+```sh
+./install.sh --dry-run   # see every command, change nothing
+./install.sh             # do it
+```
+
+It detects `pacman`, `apt-get`, `dnf`, or Docker and dispatches to the right
+backend: MrNorm's native package on Arch/Debian/Fedora, or lewinfox's container
+as a fallback. Then it installs a launcher wrapper, a menu entry, and controller
+access.
+
+**Read [docs/README.md](docs/README.md) for the support matrix, caveats,
+troubleshooting, and uninstall instructions.**
+
+Two things to know up front:
+
+- Controllers are confirmed on a **DDJ-400** only. The FLX4 (`2b73:0045`) is
+  expected to work but is **not confirmed**.
+- USB export is validated structurally, never read by a real CDJ, and rekordbox
+  accepts **FAT32 only**.
+
+System Wine is never used or modified. The desktop entry always points at the
+installer's wrapper, which execs either the package's own launcher or lewinfox's
+`run.sh`.

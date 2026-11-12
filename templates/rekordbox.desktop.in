@@ -1,0 +1,10 @@
+# Managed by rekordbox-linux-installer.
+[Desktop Entry]
+Type=Application
+Name=rekordbox
+Comment=Pioneer DJ rekordbox (isolated Wine)
+Exec=__EXEC__
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+StartupWMClass=rekordbox.exe
+X-Rekordbox-Linux-Installer=true
