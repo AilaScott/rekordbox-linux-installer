@@ -16,4 +16,22 @@ if [[ ! -x $RUNNER ]]; then
     exit 1
 fi
 
+# A bare `--install`/`--latest` would make upstream's launcher install the
+# newest release AlphaTheta publishes, which is not the same thing as a
+# release upstream has measured. Route that through the installer, which
+# refuses unmeasured builds. An explicit file path is passed straight
+# through, so `rekordbox --install /path/to/Installer.exe` still works.
+if (($#)); then
+    case $1 in
+        --install)
+            if (($# == 1)) || [[ $2 == --latest ]]; then
+                exec "$SUPPORT_DIR/install.sh" --install-rekordbox
+            fi
+            ;;
+        --latest)
+            exec "$SUPPORT_DIR/install.sh" --install-rekordbox
+            ;;
+    esac
+fi
+
 exec "$RUNNER" "$@"

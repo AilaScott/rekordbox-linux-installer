@@ -45,14 +45,16 @@ install_support_tree() {
     write_state backend "$DISTRO_BACKEND"
     write_state upstream_ref "$ref"
     write_state install_date "$(date -Is)"
+    # A run that skips the backend (--install-rekordbox on an installed host)
+    # has no checkout to inspect; keep the commit recorded by the real install
+    # instead of blanking it.
+    local commit
     case $DISTRO_BACKEND in
-        docker)
-            write_state commit "$(current_commit "$SUPPORT_DIR/upstream/rekordbox-linux")"
-            ;;
-        *)
-            write_state commit "$(current_commit "$WORK_DIR/upstream/rekordbox-wine")"
-            ;;
+        docker) commit=$(current_commit "$SUPPORT_DIR/upstream/rekordbox-linux") ;;
+        *) commit=$(current_commit "$WORK_DIR/upstream/rekordbox-wine") ;;
     esac
+    [[ -n $commit ]] && write_state commit "$commit"
+    return 0
 }
 
 fetch_pdbcheck() {

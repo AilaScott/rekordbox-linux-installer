@@ -141,6 +141,62 @@ else
     ok "--uninstall --dry-run"
 fi
 
+# ------------------------------------------------------------ version policy
+# Fixtures keep this independent of what the host has installed and of the
+# network: the measured list and the vendor archive are both local files here.
+printf '7.2.17\n7.2.18\n' >"$TMP/measured.txt"
+cat >"$TMP/faq.html" <<'HTML'
+<li><a href="https://cdn.rekordbox.com/files/20260805131857/Install_rekordbox_x64_7_2_18.zip">Windows(64bit)</a></li>
+<li><a href="https://cdn.rekordbox.com/files/20260727162550/Install_rekordbox_x64_7_2_17.zip">Windows(64bit)</a></li>
+HTML
+export REKORDBOX_SUPPORTED_FILE="$TMP/measured.txt"
+export RBR_REKORDBOX_FAQ_HTML="$TMP/faq.html"
+
+policy_run() {
+    local out=$1
+    shift
+    "$ROOT/install.sh" --backend debian --dry-run --non-interactive --force \
+        --controller-vid-pid 2b73:0045 "$@" >"$out" 2>&1
+}
+
+# An unmeasured release is refused, and the refusal names the way out.
+if policy_run "$TMP/policy-719.out" --rekordbox-version 7.2.19; then
+    fail "an unmeasured rekordbox version was accepted without --allow-unmeasured"
+elif ! grep -q -- '--allow-unmeasured' "$TMP/policy-719.out"; then
+    fail "the unmeasured refusal did not mention --allow-unmeasured"
+elif grep -qE 'rekordbox-wine --install|/usr/bin/rekordbox-wine --install' "$TMP/policy-719.out"; then
+    fail "an unmeasured version reached the install step"
+else
+    ok "unmeasured rekordbox is refused"
+fi
+
+# --force is about hosts, not about versions. It must not imply consent.
+if policy_run "$TMP/policy-force.out" --rekordbox-version 7.2.19 --force; then
+    fail "--force bypassed the unmeasured-version refusal"
+else
+    ok "--force does not bypass the unmeasured-version refusal"
+fi
+
+# With explicit consent it proceeds, and says so.
+if ! policy_run "$TMP/policy-allow.out" --rekordbox-version 7.2.19 --allow-unmeasured; then
+    fail "--allow-unmeasured did not let an unmeasured version through"
+elif ! grep -q 'has NOT been measured' "$TMP/policy-allow.out"; then
+    fail "--allow-unmeasured did not warn that the version is unmeasured"
+else
+    ok "--allow-unmeasured installs an unmeasured version after warning"
+fi
+
+# A measured version resolves to the vendor archive link, without downloading.
+if ! policy_run "$TMP/policy-718.out" --rekordbox-version 7.2.18; then
+    fail "--rekordbox-version 7.2.18 --dry-run exited non-zero"
+elif ! grep -q 'Install_rekordbox_x64_7_2_18.zip' "$TMP/policy-718.out"; then
+    fail "the 7.2.18 dry run did not name the installer"
+elif grep -q 'has NOT been measured' "$TMP/policy-718.out"; then
+    fail "7.2.18 was treated as unmeasured"
+else
+    ok "--rekordbox-version 7.2.18 resolves to a download"
+fi
+
 if ((failures > 0)); then
     printf '\n%d dry-run check(s) failed\n' "$failures" >&2
     exit 1

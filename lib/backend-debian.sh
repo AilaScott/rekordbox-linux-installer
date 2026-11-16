@@ -57,21 +57,27 @@ run_debian_backend() {
     dist="$WORK_DIR/dist/debian"
 
     note "Upstream ref: $ref"
-    note "This compiles the pinned Wine and patches: expect 20-60 minutes."
     clone_repo "$MRNORM_REPO" "$src" "$ref"
     debian_install_build_deps "$src/packaging/debian/control"
 
     if ((DRY_RUN)); then
-        printf '%s+%s cd %q && ./packaging/build-deb.sh %q\n' \
-            "$C_DIM" "$C_RESET" "$src" "$dist"
+        printf '%s+%s cd %q\n' "$C_DIM" "$C_RESET" "$src"
+        run_long "Building the rekordbox-wine .deb" "dry run" \
+            -- ./packaging/build-deb.sh "$dist"
         printf '%s+%s sudo apt-get install -y %q/rekordbox-wine_*.deb\n' \
             "$C_DIM" "$C_RESET" "$dist"
         return 0
     fi
 
+    # DH_VERBOSE makes debhelper narrate each step instead of going quiet for
+    # minutes; the Wine compile itself is still the slow part.
+    DH_VERBOSE=1
+    export DH_VERBOSE
     (
         cd "$src" || exit 1
-        ./packaging/build-deb.sh "$dist"
+        run_long "Building the rekordbox-wine .deb" \
+            "compiles the pinned Wine and patches: 20-60 minutes, mostly silent" \
+            -- ./packaging/build-deb.sh "$dist"
     )
 
     deb=$(find "$dist" -maxdepth 1 -name 'rekordbox-wine_*.deb' -print -quit 2>/dev/null || true)

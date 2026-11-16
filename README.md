@@ -16,12 +16,15 @@ access.
 **Read [docs/README.md](docs/README.md) for the support matrix, caveats,
 troubleshooting, and uninstall instructions.**
 
-Two things to know up front:
+Three things to know up front:
 
 - Controllers are confirmed on a **DDJ-400** only. The FLX4 (`2b73:0045`) is
   expected to work but is **not confirmed**.
 - USB export is validated structurally, never read by a real CDJ, and rekordbox
   accepts **FAT32 only**.
+- rekordbox **7.2.19 crashes** on this Wine stack (unmeasured release). The
+  installer picks the newest measured build, **7.2.18**, and refuses unmeasured
+  versions unless you pass `--allow-unmeasured`.
 
 System Wine is never used or modified. The desktop entry always points at the
 installer's wrapper, which execs either the package's own launcher or lewinfox's

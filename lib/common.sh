@@ -39,6 +39,12 @@ REINSTALL=0
 PREFLIGHT_ONLY=0
 UNINSTALL=0
 INSTALL_REKORDBOX=0
+REKORDBOX_VERSION=""
+REKORDBOX_EXE=""
+REKORDBOX_INSTALLER_PATH=""
+ALLOW_UNMEASURED=0
+HEARTBEAT_PID=""
+SKIP_BACKEND=0
 SHOW_HELP=0
 DISTRO_BACKEND=""
 CONTROLLER_VID_PID=""
@@ -153,6 +159,104 @@ sudo_run() {
     fi
 }
 
+# ------------------------------------------------------------------ progress
+# fmt_duration 95 -> "1m35s". Elapsed time, not a percentage: nobody can know
+# what fraction of a Wine build is left, and an honest clock beats a fake bar.
+fmt_duration() {
+    local s=$1
+    if ((s >= 3600)); then
+        printf '%dh%02dm%02ds' $((s / 3600)) $(((s % 3600) / 60)) $((s % 60))
+    elif ((s >= 60)); then
+        printf '%dm%02ds' $((s / 60)) $((s % 60))
+    else
+        printf '%ds' "$s"
+    fi
+}
+
+# A ticker that proves the installer is alive during the long steps, where the
+# underlying tool is silent for minutes at a stretch. It writes to stdout (the
+# log), sleeps a long time, and does nothing else, so it never perturbs the
+# build. Tests shorten it with RBR_HEARTBEAT_SECONDS.
+start_heartbeat() {
+    local label=$1 interval="${RBR_HEARTBEAT_SECONDS:-60}"
+    ((DRY_RUN)) && return 0
+    (
+        local start=$SECONDS elapsed
+        while sleep "$interval"; do
+            elapsed=$((SECONDS - start))
+            printf '  ...  %s elapsed, still building (%s). Silence here is normal.\n' \
+                "$(fmt_duration "$elapsed")" "$label"
+        done
+    ) &
+    HEARTBEAT_PID=$!
+    return 0
+}
+
+stop_heartbeat() {
+    if [[ -n ${HEARTBEAT_PID:-} ]]; then
+        kill "$HEARTBEAT_PID" 2>/dev/null || true
+        wait "$HEARTBEAT_PID" 2>/dev/null || true
+        HEARTBEAT_PID=""
+    fi
+    return 0
+}
+
+# run_long <label> <expectation> -- <command...>
+#
+# The four long steps (Wine compile x3, container build, rekordbox install) go
+# through here. It states what is about to happen and how long it takes, forces
+# line buffering so compiler output is not buried in block buffers and flush
+# bursts, ticks while the step is silent, and honours --dry-run with a single
+# "+" line like run() does.
+run_long() {
+    local label=$1 expect=$2
+    shift 2
+    [[ ${1:-} == -- ]] && shift
+    local -a cmd=("$@")
+
+    if ((DRY_RUN)); then
+        printf '%s+%s' "$C_DIM" "$C_RESET"
+        local arg
+        for arg in "${cmd[@]}"; do
+            printf ' %q' "$arg"
+        done
+        printf '\n'
+        return 0
+    fi
+
+    [[ ${#cmd[@]} -gt 0 ]] || { die "internal: run_long needs a command"; }
+
+    hdr "$label"
+    note "$expect"
+    note "Silences of a minute or two are normal: the tool prints in bursts."
+    note "This is not hung. Ctrl-C stops it; rerunning picks up where it can."
+    note "Progress is also written to ${LOG_FILE:-the terminal}"
+
+    local start=$SECONDS
+    # stdbuf makes libc-based children (gcc, mingw, dpkg, rpmbuild) line-buffer
+    # into our tee pipe instead of 4 KB bursts, which is most of why a healthy
+    # build looked dead.
+    if command -v stdbuf >/dev/null 2>&1; then
+        cmd=(stdbuf -oL -eL "${cmd[@]}")
+    fi
+
+    start_heartbeat "$label"
+    # `|| rc=$?` and not `if ! cmd; then rc=$?`: inside the negated branch $?
+    # is the status of the `!`, which is 0, so a failed build would look like a
+    # successful one.
+    local rc=0
+    "${cmd[@]}" || rc=$?
+    if ((rc != 0)); then
+        stop_heartbeat
+        printf '\n%sstep failed after %s:%s %s (exit %s)\n' \
+            "$C_RED" "$C_RESET" "$(fmt_duration $((SECONDS - start)))" "$label" "$rc" >&2
+        return "$rc"
+    fi
+    stop_heartbeat
+    pass "$label finished in $(fmt_duration $((SECONDS - start)))"
+    return 0
+}
+
 # mkdir that is visible in --dry-run.
 ensure_dir() {
     local dir=$1
@@ -213,12 +317,12 @@ ask_menu() {
 
 # ------------------------------------------------------------------- checks
 require_cmd() {
-    local cmd=$1 hint=${2:-}
-    if ! command -v "$cmd" >/dev/null 2>&1; then
+    local bin=$1 hint=${2:-}
+    if ! command -v "$bin" >/dev/null 2>&1; then
         if [[ -n $hint ]]; then
-            die "$cmd is required. $hint"
+            die "$bin is required. $hint"
         else
-            die "$cmd is required but was not found in PATH"
+            die "$bin is required but was not found in PATH"
         fi
     fi
 }

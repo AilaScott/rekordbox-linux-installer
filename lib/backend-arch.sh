@@ -29,11 +29,9 @@ run_arch_prebuilt() {
     note "the release's SHA256SUMS before running sudo pacman -U."
     ensure_dir "$WORK_DIR/upstream"
     run curl -fsSL "$MRNORM_INSTALL_URL" -o "$script"
-    if ((DRY_RUN)); then
-        printf '%s+%s bash %q\n' "$C_DIM" "$C_RESET" "$script"
-        return 0
-    fi
-    bash "$script"
+    run_long "Installing rekordbox-wine (prebuilt)" \
+        "downloads the release package, verifies its SHA256SUMS, then pacman -U: 1-3 minutes" \
+        -- bash "$script"
 }
 
 run_arch_from_source() {
@@ -43,15 +41,18 @@ run_arch_from_source() {
     src="$WORK_DIR/upstream/rekordbox-wine"
 
     note "Upstream ref: $ref"
-    note "This compiles the pinned Wine and patches: expect 20-60 minutes."
     clone_repo "$MRNORM_REPO" "$src" "$ref"
 
     if ((DRY_RUN)); then
-        printf '%s+%s cd %q && makepkg -si --noconfirm\n' "$C_DIM" "$C_RESET" "$src/packaging"
+        printf '%s+%s cd %q\n' "$C_DIM" "$C_RESET" "$src/packaging"
+        run_long "Compiling rekordbox-wine from source" "dry run" \
+            -- makepkg -si --noconfirm
         return 0
     fi
     (
         cd "$src/packaging" || exit 1
-        makepkg -si --noconfirm
+        run_long "Compiling rekordbox-wine from source" \
+            "compiles the pinned Wine and patches: 20-60 minutes, mostly silent" \
+            -- makepkg -si --noconfirm
     )
 }

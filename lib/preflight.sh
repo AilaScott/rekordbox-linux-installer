@@ -69,6 +69,14 @@ preflight_commands() {
     else
         warn "lsusb not found; controller detection is skipped (install usbutils)"
     fi
+
+    # Only needed when this run will fetch rekordbox itself: the vendor ships a
+    # zip and the launcher takes the .exe inside it.
+    if ((INSTALL_REKORDBOX)) && [[ -z $REKORDBOX_EXE ]]; then
+        if [[ -z $REKORDBOX_VERSION ]] || [[ -z $(find_cached_installer "$REKORDBOX_VERSION") ]]; then
+            check_cmd unzip "install unzip (apt: unzip, dnf: unzip, pacman: unzip)"
+        fi
+    fi
 }
 
 preflight_disk() {

@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 cd "$ROOT"
 
-for test in tests/shellcheck.sh tests/detect.sh tests/integration.sh tests/dry-run.sh; do
+for test in tests/shellcheck.sh tests/detect.sh tests/version.sh tests/integration.sh tests/dry-run.sh; do
     printf '\n==> %s\n' "$test"
     bash "$test"
 done

@@ -122,7 +122,7 @@ If any precondition fails, exit with a clear message rather than partially confi
 rekordbox-linux-installer/
 ├── install.sh                    # entrypoint: detect + dispatch
 ├── lib/
-│   ├── common.sh                 # state, paths, run/sudo_run, upstream refs
+│   ├── common.sh                 # state, paths, run/sudo_run/run_long, upstream refs
 │   ├── detect.sh                 # distro detection, host tiering
 │   ├── preflight.sh              # Docker, host tier, FAT32, controller, PipeWire, kernel
 │   ├── backend-arch.sh
@@ -131,6 +131,7 @@ rekordbox-linux-installer/
 │   ├── backend-docker.sh
 │   ├── udev.sh                   # rule coverage check + VID:PID templating
 │   ├── desktop.sh                # support tree, wrapper, .desktop entries
+│   ├── rekordbox-version.sh      # measured versions, vendor archive index
 │   ├── verify.sh                 # post-install verification
 │   └── uninstall.sh              # managed-file removal
 ├── templates/
@@ -143,6 +144,7 @@ rekordbox-linux-installer/
 │   ├── all.sh                    # runs every suite
 │   ├── shellcheck.sh
 │   ├── detect.sh                 # host tiering, synthetic os-release
+│   ├── version.sh                # measured list, archive index, hashes, offline
 │   ├── integration.sh            # support tree, wrapper, entries, uninstall
 │   └── dry-run.sh                # every backend, fake HOME, poisoned wine/sudo
 ├── docs/
@@ -171,21 +173,26 @@ Order of operations:
 1. Parse flags: `--controller-vid-pid <VID:PID>`, `--backend`, `--non-interactive`,
    `--dry-run`, `--preflight`, `--verify`, `--repair`, `--reinstall`,
    `--from-source`, `--upstream-ref`, `--docker-ref`, `--install-rekordbox`,
+   `--rekordbox-version X.Y.Z`, `--rekordbox-exe PATH`, `--allow-unmeasured`,
    `--uninstall`, `--force`, `--help`.
 2. Refuse `EUID == 0`; start logging to
    `~/.cache/rekordbox-linux-installer/install.log`.
 3. Source `lib/detect.sh`; set `DISTRO_BACKEND` (or use the `--backend` override).
 4. Source and run `lib/preflight.sh` (also the whole of `--preflight`).
 5. If the backend reports an existing install, offer verify / repair / reinstall /
-   cancel; do not reinstall silently.
+   cancel; do not reinstall silently. Two exceptions: `--reinstall` reinstalls,
+   and `--install-rekordbox` skips the backend build and only installs rekordbox
+   itself (`SKIP_BACKEND`). Under `--dry-run` the run continues so every command
+   is printed.
 6. Dispatch to `backend-*.sh`.
 7. Run `lib/desktop.sh` (support tree, wrapper), `lib/udev.sh`, `lib/desktop.sh`
    (menu entries).
-8. Offer to install rekordbox itself.
+8. Offer to install rekordbox itself, through `lib/rekordbox-version.sh`'s
+   measured-version policy (§6.11).
 9. Run `lib/verify.sh`; on failure print the FAIL lines and exit non-zero.
 10. `--dry-run` prints all of the above and exits 0 before verification.
 
-Must be **idempotent**: on an installed system, offer verification rather than reinstall. Every mutating function must honor `--dry-run`, which is enforced by funnelling commands through `run()` / `sudo_run()`.
+Must be **idempotent**: on an installed system, offer verification rather than reinstall. Every mutating function must honor `--dry-run`, which is enforced by funnelling commands through `run()` / `sudo_run()`, and long steps through `run_long()`.
 
 ### 6.2 `lib/detect.sh`
 
@@ -214,7 +221,7 @@ Checks that must pass before any backend runs. Each prints `PASS`, `WARN`, or `F
 - **Architecture:** `x86_64` only (the bundled Wine is x86_64).
 - **sudo:** present; under `--non-interactive`, `sudo -n true` must succeed. Not exercised under `--dry-run`.
 - **Host tier:** see §4; this check may switch the backend to Docker or exit.
-- **Commands:** backend-specific (`curl`, `git`, `make`, `makepkg`/`fakeroot`).
+- **Commands:** backend-specific (`curl`, `git`, `make`, `makepkg`/`fakeroot`). `unzip` is required only when this run will fetch rekordbox itself (no `--rekordbox-exe`, and no local installer for the requested version).
 - **Disk space:** backend-dependent, 6–20 GB free in `$HOME`.
 - **Controller present:** `lsusb` contains the configured VID:PID. Default behavior is to prompt the user to plug in the controller and run `lsusb | grep -i pioneer`. Absence is a warning.
 - **PipeWire running:** `pw-cli info 0` succeeds. **Warning**, not hard fail.
@@ -234,8 +241,9 @@ run_arch_prebuilt() {
     REF_USED=master
     ensure_dir "$WORK_DIR/upstream"
     run curl -fsSL "$MRNORM_INSTALL_URL" -o "$script"
-    ((DRY_RUN)) && return 0
-    bash "$script"
+    run_long "Installing rekordbox-wine (prebuilt)" \
+        "downloads the release package, verifies its SHA256SUMS, then pacman -U: 1-3 minutes" \
+        -- bash "$script"
 }
 ```
 
@@ -405,13 +413,89 @@ After any backend completes, run:
    installed.
 2. Wrapper exists and is executable; locate `rekordbox.exe` in the prefix, and
    only then run `rekordbox-wine --check` (or `run.sh --check`).
-3. udev coverage for the configured VID:PID or vendor `2b73`, and `hidraw`
+3. The installed rekordbox build against upstream's measured list; name the
+   newest measured version and the two commands that switch to it.
+4. udev coverage for the configured VID:PID or vendor `2b73`, and `hidraw`
    permissions/ACLs.
-4. The `.desktop` entry exists, its `Exec` resolves to the wrapper, and the
+5. The `.desktop` entry exists, its `Exec` resolves to the wrapper, and the
    duplicate entry is hidden.
-5. If a stick is mounted, run `pdbcheck.py` on `export.pdb` and report the
+6. If a stick is mounted, run `pdbcheck.py` on `export.pdb` and report the
    structural verdict.
-6. Print the two caveats and a structured summary suitable for a bug report.
+7. Print the three caveats and a structured summary suitable for a bug report.
+
+### 6.11 `lib/rekordbox-version.sh` — Which rekordbox build
+
+Two vendor facts drive this library:
+
+1. The download page lists exactly **one** installer, the current release.
+2. The ver. 7 FAQ keeps an archive of previous builds:
+   `https://rekordbox.com/en/support/faq/v7/#faq-q700017` (7.2.18 and 7.2.17 at
+   the time of writing). The URLs carry opaque timestamp directories, so the
+   page is the index; never construct a CDN path.
+
+Upstream's `fetch-rekordbox.sh` only reads the download page, so this library
+reads both. It answers three questions and nothing else:
+
+- **Measured?** `measured_rekordbox_versions` reads the package's
+  `supported-rekordbox.txt` (or a fetched copy), `newest_measured_version` picks
+  the default target, and `rekordbox_measurement_status` returns
+  `measured | unmeasured | unknown`. `unknown` warns and proceeds: a packaging or
+  network gap must not silently decide what a user may run.
+- **Where is the file?** `rekordbox_release_url` resolves a version from the FAQ
+  index, falling back to the download page for the current release.
+  `prepare_rekordbox_installer` then prefers a local `.exe`, a local `.zip`, or a
+  download into `~/.cache/rekordbox-wine`, verifies the pinned SHA256 when one
+  exists, and unpacks the `.exe` (the launcher's `--install` takes an `.exe`, not
+  the vendor's zip). It records the result in `REKORDBOX_INSTALLER_PATH` rather
+  than stdout, so the download banner and hash report can own the terminal.
+- **Where does Docker see it?** `container_installer_path` maps a host path under
+  `~/.cache/rekordbox-wine` to `/home/dj/.cache/rekordbox-wine/...`, because
+  lewinfox's `run.sh` bind-mounts that directory. Anything else is copied into
+  the cache first.
+
+**Version policy (flag-only consent):**
+
+| Invocation | Result |
+|---|---|
+| no version flag | newest measured build (7.2.18), downloaded if absent |
+| `--rekordbox-version X` | that build: local file first, else the FAQ archive |
+| `--rekordbox-exe PATH` | that file (`.exe` or `.zip`), no download |
+| unmeasured version | refused unless `--allow-unmeasured` |
+| `--force` | never implies `--allow-unmeasured` |
+
+Pinned hashes live in `rekordbox_known_sha256`: 7.2.17 from upstream's
+`recipes/rb7.recipe`, 7.2.18 measured locally. An unpinned (newly measured)
+version downloads, prints its hash, and is not refused — otherwise every vendor
+release would need a code change before anyone could install it.
+
+`templates/rekordbox.wrapper.in` sends a bare `--install` or `--latest` back
+through the installer, so the launcher cannot bypass the gate. An explicit
+`--install <file>` passes straight through.
+
+Tests are offline: `tests/version.sh` sets `RBR_REKORDBOX_FAQ_HTML`,
+`RBR_SUPPORTED_FILES` and poisons `curl`, and needs no package and no network.
+
+### 6.12 Long steps and progress
+
+Every step that can run for more than a minute goes through
+`run_long <label> <expectation> -- <command...>`:
+
+- It prints what is about to happen and a realistic time range.
+- It says that long silences are normal, because that is the actual user
+  problem: a silent 40-minute compile looks like a hang.
+- It wraps the command in `stdbuf -oL -eL` so compiler output arrives in lines
+  rather than 4 KB bursts.
+- It starts a heartbeat that prints elapsed time every 60 seconds
+  (`RBR_HEARTBEAT_SECONDS` overrides it) and stops it on success, failure, and
+  `cleanup()`.
+- It honours `--dry-run` with the same single `+` line style as `run()`.
+- It propagates the command's exit status. Callers branch on it, so the status
+  is load bearing: `cmd || rc=$?`, never `if ! cmd; then rc=$?` (which captures
+  the status of the negation, always 0).
+
+Current users: the Arch prebuilt installer and `makepkg`, `build-deb.sh`,
+`build-rpm.sh`, `make container`, and rekordbox's own installer. Debian builds
+export `DH_VERBOSE=1`; the Docker build exports `BUILDKIT_PROGRESS=plain`.
 
 ---
 
@@ -434,7 +518,10 @@ Work is complete when all of the following hold:
 - [ ] Re-running `install.sh` on an installed system offers verification, not reinstall.
 - [ ] `--uninstall` removes only installer-managed files and prints how to remove the package and library.
 - [ ] The installer never invokes `wine` from `$PATH` (`tests/dry-run.sh` poisons it).
-- [ ] README surfaces the FLX4-unconfirmed and CDJ-export-unvalidated caveats, and both are printed at install time.
+- [ ] The default rekordbox install target is the newest **measured** build, downloaded from the vendor's ver. 7 FAQ archive when it is not local; `tests/version.sh` proves the index and policy offline.
+- [ ] An unmeasured release (e.g. 7.2.19) is refused without `--allow-unmeasured`, and `--force` does not override that (`tests/dry-run.sh`).
+- [ ] Long steps announce their expected duration, tick elapsed time, and honour `--dry-run` with a single `+` line (`run_long`).
+- [ ] README surfaces the FLX4-unconfirmed, CDJ-export-unvalidated, and 7.2.19-crashes caveats, and all three are printed at install time.
 
 ---
 
@@ -507,7 +594,8 @@ These were open when the spec was written; they are answered here against the
 - Implement backends in order of confidence: Arch → Debian → Fedora → Docker.
 - Run `bash tests/all.sh` after every backend change.
 - **Do not invent upstream behavior.** If a script name or path differs from this document, update the document and the code together.
-- Surface the two caveats (FLX4 unconfirmed; CDJ export unvalidated) in user-facing output, not just the README.
+- Surface the three caveats (FLX4 unconfirmed; CDJ export unvalidated; 7.2.19 crashes) in user-facing output, not just the README.
 - The `.desktop` `Exec` must resolve to the wrapper—never to Wine directly—or the system-Wine isolation guarantee is broken.
-- Every mutating command goes through `run()` or `sudo_run()`; that is what makes `--dry-run` trustworthy. `tests/dry-run.sh` enforces it with poisoned `wine` and `sudo` shims.
+- Every mutating command goes through `run()` or `sudo_run()`; that is what makes `--dry-run` trustworthy. `tests/dry-run.sh` enforces it with poisoned `wine` and `sudo` shims. Long steps go through `run_long()` for the same reason.
+- The default rekordbox target is the newest **measured** build (`lib/rekordbox-version.sh`), never "whatever the vendor publishes". Older measured builds come from the ver. 7 FAQ archive; do not invent CDN paths, and do not pin a hash you have not verified.
 - Do not add a `wine` invocation, a `99-` udev rule, a `plugdev` group, a hardcoded DDJ-400 PID, or a `.desktop` `Exec` that bypasses the wrapper.

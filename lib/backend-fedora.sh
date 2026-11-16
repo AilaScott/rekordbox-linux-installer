@@ -39,13 +39,13 @@ run_fedora_backend() {
     dist="$WORK_DIR/dist/fedora"
 
     note "Upstream ref: $ref"
-    note "This compiles the pinned Wine and patches: expect 20-60 minutes."
     clone_repo "$MRNORM_REPO" "$src" "$ref"
     fedora_install_build_deps "$src/packaging/rekordbox-wine.spec"
 
     if ((DRY_RUN)); then
-        printf '%s+%s cd %q && ./packaging/build-rpm.sh %q\n' \
-            "$C_DIM" "$C_RESET" "$src" "$dist"
+        printf '%s+%s cd %q\n' "$C_DIM" "$C_RESET" "$src"
+        run_long "Building the rekordbox-wine .rpm" "dry run" \
+            -- ./packaging/build-rpm.sh "$dist"
         printf '%s+%s sudo dnf install -y %q/rekordbox-wine-*.rpm\n' \
             "$C_DIM" "$C_RESET" "$dist"
         return 0
@@ -53,7 +53,9 @@ run_fedora_backend() {
 
     (
         cd "$src" || exit 1
-        ./packaging/build-rpm.sh "$dist"
+        run_long "Building the rekordbox-wine .rpm" \
+            "compiles the pinned Wine and patches: 20-60 minutes, mostly silent" \
+            -- ./packaging/build-rpm.sh "$dist"
     )
 
     rpm=$(find "$dist" -maxdepth 1 -name 'rekordbox-wine-*.rpm' -print -quit 2>/dev/null || true)

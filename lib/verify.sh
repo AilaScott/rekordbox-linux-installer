@@ -98,7 +98,7 @@ verify_launcher() {
     exe=$(rekordbox_exe_path)
     if [[ -z $exe ]]; then
         warn "rekordbox itself is not installed in the prefix yet"
-        note "Next step: $WRAPPER --install"
+        note "Next step: $SUPPORT_DIR/install.sh --install-rekordbox"
         return 0
     fi
 
@@ -123,6 +123,38 @@ verify_launcher() {
         else
             fail "rekordbox-wine --check reported problems (see above)"
         fi
+    fi
+}
+
+# rekordbox itself, not the package: is the installed build one upstream has
+# actually measured? And if not, what is the shortest path back to one?
+verify_rekordbox_version() {
+    local installed status newest
+    installed=$(installed_rekordbox_version)
+    [[ -n $installed ]] || return 0
+
+    newest=$(newest_measured_version)
+    status=$(rekordbox_measurement_status "$installed")
+    case $status in
+        measured)
+            pass "rekordbox $installed is a measured upstream version"
+            ;;
+        unmeasured)
+            warn "rekordbox $installed has NOT been measured upstream"
+            note "Measured: $(measured_rekordbox_summary)"
+            note "An unmeasured build on this Wine stack produced"
+            note "\"unexpected application error\" at startup (7.2.19)."
+            ;;
+        *)
+            warn "cannot compare rekordbox $installed with upstream's measured list"
+            note "The list is normally shipped by the rekordbox-wine package."
+            ;;
+    esac
+
+    if [[ -n $newest && $installed != "$newest" ]]; then
+        note "Newest measured build is $newest. To switch to it:"
+        note "  mv \"$(dirname "$(rekordbox_exe_path)")\" \"$(dirname "$(rekordbox_exe_path)")-old\""
+        note "  $SUPPORT_DIR/install.sh --install-rekordbox --rekordbox-version $newest"
     fi
 }
 
@@ -222,6 +254,8 @@ print_caveats() {
     note "USB export: the database is validated structurally by pdbcheck.py. No exported"
     note "stick has been read by a real CDJ, so export remains UNVALIDATED on hardware."
     note "USB media: rekordbox accepts FAT32 only. exFAT is rejected as badly formatted."
+    note "Version: rekordbox 7.2.19 is unmeasured and produced \"unexpected application"
+    note "error\" at startup on this Wine stack. Install a measured build (7.2.18) instead."
 }
 
 verify_main() {
@@ -243,6 +277,7 @@ verify_main() {
 
     verify_package "$backend"
     verify_launcher "$backend"
+    verify_rekordbox_version
     verify_controller
     verify_desktop
     verify_usb_export

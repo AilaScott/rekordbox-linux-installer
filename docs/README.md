@@ -14,7 +14,7 @@ controller access.
 
 ---
 
-## Before you start: the two caveats that matter
+## Before you start: the caveats that matter
 
 - **Controllers are only confirmed on a DDJ-400.** The FLX4 (`2b73:0045`) is
   class-compliant and very likely to work, but nobody has confirmed it. Other
@@ -23,8 +23,14 @@ controller access.
 - **USB export has never been read by a real CDJ.** Exported sticks are
   validated *structurally* with upstream's `pdbcheck.py`. That catches corrupt
   databases; it does not prove a CDJ will accept the stick.
+- **rekordbox 7.2.19 crashes on this Wine stack.** It is not a version upstream
+  has measured, and it dies with *"Unexpected application error"* during
+  startup. The installer therefore defaults to the newest **measured** build,
+  7.2.18, and refuses unmeasured releases unless you pass
+  `--allow-unmeasured`. The crash is a JUCE `TypefaceCache` singleton returning
+  null; it is not a broken package or a missing font.
 
-Both caveats are printed again at the end of every install and verification.
+All three caveats are printed again at the end of every install and verification.
 
 ---
 
@@ -56,6 +62,9 @@ The Debian and Fedora timings are real: those paths compile the pinned Wine
 from source. On Arch the default path downloads upstream's prebuilt,
 SHA256-verified package, so it is fast. `--from-source` is available there if
 you want to build it yourself.
+
+`curl` and `unzip` are needed only when the installer fetches rekordbox itself,
+which is how it downloads a measured build and unpacks the vendor zip.
 
 ## Quick start
 
@@ -152,17 +161,53 @@ sound. Remember the caveat above: that is not a CDJ test.
 ## Installing rekordbox itself
 
 The package contains rekordbox's Wine runtime, not rekordbox. The installer
-offers to download and install rekordbox at the end (~660 MB, no account needed
-to install), or you can do it later:
+offers to download and install a measured rekordbox build at the end (~660 MB,
+no account needed to install), or you can do it later:
 
 ```sh
-rekordbox --install          # choose a version
-rekordbox --install --latest # newest, no questions
+rekordbox --install          # same as running the installer with --install-rekordbox
 ```
 
 `--install-rekordbox` makes the installer do it without asking, which is useful
 for unattended runs. Under `--non-interactive` the download is skipped unless
 you pass that flag.
+
+### Which version gets installed
+
+Upstream has measured **7.2.17** and **7.2.18**. The installer installs the
+newest measured build, 7.2.18, even when the vendor publishes something newer.
+That is deliberate: 7.2.19 is unmeasured and crashed at startup on this Wine
+stack, so "newest" is the wrong default here.
+
+Previous builds come from the vendor's own archive, the rekordbox ver. 7 FAQ:
+
+<https://rekordbox.com/en/support/faq/v7/#faq-q700017>
+
+The installer reads that page for the download URL. It does not guess CDN paths,
+which carry opaque timestamp directories. The zip is checked against a pinned
+SHA256 where one is known (7.2.17 and 7.2.18); for a newly measured release the
+received hash is printed so it can be pinned.
+
+```sh
+./install.sh --install-rekordbox                          # newest measured (7.2.18)
+./install.sh --install-rekordbox --rekordbox-version 7.2.17
+./install.sh --install-rekordbox --rekordbox-exe ~/Downloads/Install_rekordbox_x64_7_2_18.zip
+./install.sh --install-rekordbox --allow-unmeasured       # current release, at your risk
+```
+
+`--rekordbox-exe` takes a `.exe` or the vendor `.zip` and skips both the version
+choice and the download. `--force` is about unsupported hosts; it does **not**
+bypass the measured-version check.
+
+Switching to a different build is not an in-place downgrade: rekordbox installs
+itself into `Program Files/rekordbox/<version>`, and the launcher picks the
+highest directory. Move the current one aside first, then install the older one:
+
+```sh
+mv "…/prefix/drive_c/Program Files/rekordbox/rekordbox 7.2.19" \
+   "…/prefix/drive_c/Program Files/rekordbox/rekordbox 7.2.19-old"
+./install.sh --install-rekordbox --rekordbox-version 7.2.18
+```
 
 ## Everyday commands
 
@@ -175,15 +220,20 @@ rekordbox --setup      # re-run Wine configuration in the prefix
 Installer commands:
 
 ```sh
-./install.sh --preflight   # checks only, print the verdict
-./install.sh --verify      # verify an existing installation
-./install.sh --repair      # rewrite wrapper, menu entry, and udev rule
-./install.sh --reinstall   # install again
-./install.sh --uninstall   # remove what this installer created
+./install.sh --preflight          # checks only, print the verdict
+./install.sh --verify             # verify an existing installation
+./install.sh --repair             # rewrite wrapper, menu entry, and udev rule
+./install.sh --reinstall          # install again
+./install.sh --install-rekordbox  # newest measured rekordbox build
+./install.sh --rekordbox-version 7.2.18
+./install.sh --uninstall          # remove what this installer created
 ```
 
 Re-running `./install.sh` on an installed system offers verify / repair /
-reinstall / cancel instead of silently reinstalling.
+reinstall / cancel instead of silently reinstalling. A bare `rekordbox --install`
+is routed through this installer, so the measured-version check applies there
+too; `rekordbox --install /path/to/Installer.exe` still passes straight through
+to the launcher.
 
 ---
 
@@ -244,6 +294,35 @@ Spotify logins are a known upstream limitation; see lewinfox's README.
 Re-run the same command. Checkouts are cleaned before reuse, so a half-staged
 `debian/` or `build/` directory from an interrupted run is removed. Full logs
 are at `~/.cache/rekordbox-linux-installer/install.log`.
+
+**Is the build hung?**
+Almost certainly not. The Debian, Fedora, and `--from-source` paths compile a
+pinned Wine, and a compiler goes quiet for a minute or two at a time while it
+works. The installer says so before starting, prints the elapsed time once a
+minute, and writes everything to the log:
+
+```sh
+tail -f ~/.cache/rekordbox-linux-installer/install.log
+```
+
+Rules of thumb on a normal laptop:
+
+| Step | Typical time |
+|---|---|
+| Arch prebuilt package | 1–3 minutes |
+| Wine compile (Debian, Fedora, `--from-source`) | 20–60 minutes |
+| Docker image build | 15–30 minutes |
+| rekordbox download (660 MB) | 1–10 minutes, depending on the connection |
+| rekordbox's own installer | 2–10 minutes, then one language dialog |
+
+A step that prints nothing for more than five minutes is worth a look at the log.
+Ctrl-C stops it; rerunning cleans the checkout and starts that step again.
+`RBR_HEARTBEAT_SECONDS=10 ./install.sh` makes the progress line tick more often.
+
+**"Unexpected application error" right after startup.**
+You are running an unmeasured rekordbox build. Check with `./install.sh --verify`;
+it names the installed version and the newest measured one. Install a measured
+build as described in [Installing rekordbox itself](#installing-rekordbox-itself).
 
 ---
 

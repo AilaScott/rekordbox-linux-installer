@@ -47,16 +47,22 @@ run_docker_backend() {
     clone_repo "$LEWINFOX_REPO" "$DOCKER_SRC" "$DOCKER_REF"
     REF_USED=master
 
-    note "The first image build compiles patched Wine: 15-30 minutes."
     if ((DRY_RUN)); then
-        printf '%s+%s cd %q && make container\n' "$C_DIM" "$C_RESET" "$DOCKER_SRC"
+        printf '%s+%s cd %q\n' "$C_DIM" "$C_RESET" "$DOCKER_SRC"
+        run_long "Building the Docker image" "dry run" -- make container
         docker_host_setup
         return 0
     fi
 
+    # Plain progress prints one line per layer instead of a single cursor
+    # animation, which is unreadable through a log file or a non-tty pipe.
+    BUILDKIT_PROGRESS=plain
+    export BUILDKIT_PROGRESS
     (
         cd "$DOCKER_SRC" || exit 1
-        make container
+        run_long "Building the Docker image" \
+            "compiles patched Wine inside the image: 15-30 minutes, mostly silent" \
+            -- make container
     )
 
     docker_host_setup

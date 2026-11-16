@@ -95,6 +95,21 @@ expect "wrapper points at the package launcher" \
 expect_not "wrapper never execs bare wine" \
     grep -Eq '(^|[[:space:]])exec wine([[:space:]]|$)' "$WRAPPER"
 
+# A bare --install is re-routed through the installer, because upstream's
+# launcher would otherwise install whatever the vendor publishes, measured or
+# not. An explicit installer path must still pass straight through.
+expect "wrapper re-routes a bare --install" \
+    grep -qF 'install.sh" --install-rekordbox' "$WRAPPER"
+
+FAKE_RUNNER="$TMP/fake-runner"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" >"%s"\n' "$TMP/runner-args" >"$FAKE_RUNNER"
+chmod 755 "$FAKE_RUNNER"
+sed -i "s|^RUNNER=.*|RUNNER=\"$FAKE_RUNNER\"|" "$WRAPPER"
+"$WRAPPER" --install "$TMP/Install_rekordbox_x64_7_2_18.exe" || true
+expect "an explicit installer path reaches the launcher" \
+    grep -qxF -- "$TMP/Install_rekordbox_x64_7_2_18.exe" "$TMP/runner-args"
+install_wrapper >/dev/null
+
 exec_value=$(desktop_exec_value "$APPS_DIR/rekordbox.desktop")
 expect "desktop Exec resolves to the wrapper" test "$exec_value" = "$WRAPPER"
 expect "duplicate entry hidden" grep -qx 'Hidden=true' "$APPS_DIR/rekordbox-wine.desktop"
@@ -148,6 +163,28 @@ rm -f "$RULES_DIR"/*.rules
 printf '# example: ATTRS{idVendor}=="2b73", ATTRS{idProduct}=="0045"\n' \
     >"$RULES_DIR/60-comment.rules"
 expect_not "comments do not count as coverage" covered 2b73 0045
+
+# ----------------------------------------------------------- long-step progress
+# run_long wraps every 20-minute build. A failure it swallowed would make the
+# installer report a broken build as installed, so its exit status is load
+# bearing, and a quiet step has to say that quiet is normal.
+RBR_HEARTBEAT_SECONDS=1
+export RBR_HEARTBEAT_SECONDS
+if run_long "test step" "one second" -- bash -c 'exit 7' >"$TMP/run-long.out" 2>&1; then
+    t_fail "run_long reported a failed command as success"
+else
+    t_ok "run_long propagates a failed command"
+fi
+expect "run_long reports the exit status" grep -q 'exit 7' "$TMP/run-long.out"
+expect "run_long reports how long it ran" grep -q 'step failed after' "$TMP/run-long.out"
+expect "run_long names the step that failed" grep -q 'test step (exit 7)' "$TMP/run-long.out"
+expect "run_long says a silent step is not hung" \
+    grep -q 'This is not hung' "$TMP/run-long.out"
+if run_long "test step" "instant" -- true >"$TMP/run-long-ok.out" 2>&1; then
+    t_ok "run_long succeeds when the command succeeds"
+else
+    t_fail "run_long failed a successful command"
+fi
 
 if ((failures > 0)); then
     printf '\n%d integration check(s) failed\n' "$failures" >&2
