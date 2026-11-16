@@ -17,9 +17,12 @@ VERSION=0.1.0
 # Everything the installer owns lives under XDG paths. The support tree is
 # copied out of the checkout so deleting the checkout cannot break the menu
 # entry or the wrapper.
-SUPPORT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/rekordbox-linux-installer"
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+SUPPORT_DIR="$DATA_HOME/rekordbox-linux-installer"
 WORK_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/rekordbox-linux-installer"
-APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+APPS_DIR="$DATA_HOME/applications"
+ICON_ROOT="$DATA_HOME/icons/hicolor"
+ICON_NAME="rekordbox"
 BIN_DIR="$HOME/.local/bin"
 WRAPPER="$BIN_DIR/rekordbox"
 
@@ -370,7 +373,8 @@ record_created_file() {
         return 0
     fi
     mkdir -p "$(dirname "$file")"
-    printf '%s\n' "$path" >>"$file"
+    # Idempotent: icons are rewritten on every install and on --repair.
+    grep -qxF "$path" "$file" 2>/dev/null || printf '%s\n' "$path" >>"$file"
 }
 
 # Install a root-owned file only when it does not exist. Existing files are

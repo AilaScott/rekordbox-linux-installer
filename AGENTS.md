@@ -130,10 +130,12 @@ rekordbox-linux-installer/
 │   ├── backend-fedora.sh
 │   ├── backend-docker.sh
 │   ├── udev.sh                   # rule coverage check + VID:PID templating
-│   ├── desktop.sh                # support tree, wrapper, .desktop entries
+│   ├── desktop.sh                # support tree, wrapper, icon, entries, shortcut
 │   ├── rekordbox-version.sh      # measured versions, vendor archive index
 │   ├── verify.sh                 # post-install verification
 │   └── uninstall.sh              # managed-file removal
+├── assets/
+│   └── icons/                    # rekordbox-{16..256}.png, shipped, committed
 ├── templates/
 │   ├── 60-rekordbox-controller.rules.in
 │   ├── 60-rekordbox-vendor.rules.in
@@ -185,8 +187,8 @@ Order of operations:
    itself (`SKIP_BACKEND`). Under `--dry-run` the run continues so every command
    is printed.
 6. Dispatch to `backend-*.sh`.
-7. Run `lib/desktop.sh` (support tree, wrapper), `lib/udev.sh`, `lib/desktop.sh`
-   (menu entries).
+7. Run `lib/desktop.sh` (support tree, wrapper), `lib/udev.sh`, then
+   `lib/desktop.sh` again (icon, menu entry, desktop shortcut).
 8. Offer to install rekordbox itself, through `lib/rekordbox-version.sh`'s
    measured-version policy (§6.11).
 9. Run `lib/verify.sh`; on failure print the FAIL lines and exit non-zero.
@@ -363,7 +365,7 @@ remove exactly those.
 Generates a minimal, spec-compliant `.desktop` entry pointing at the wrapper. It
 also writes the wrapper and installs the support tree.
 
-- **Support tree:** copies `install.sh`, `lib/`, and `templates/` to
+- **Support tree:** copies `install.sh`, `lib/`, `templates/`, and `assets/` to
   `$SUPPORT_DIR` (`~/.local/share/rekordbox-linux-installer`), fetches
   `pdbcheck.py` into `$SUPPORT_DIR/bin`, and records backend, upstream ref,
   commit, and install date under `$SUPPORT_DIR/state`.
@@ -372,15 +374,30 @@ also writes the wrapper and installs the support tree.
   `/usr/bin/rekordbox-wine` natively or `.../upstream/rekordbox-linux/run.sh`
   under Docker, passing all arguments through. An existing non-managed wrapper is
   backed up, not discarded.
+- **Icon:** the eight PNGs in `assets/icons/` (rendered once from the app's own
+  `skins/rekordbox_256x256.png`, on the vendor's `#1B1A1F` tile so they read on
+  light and dark panels) are copied to
+  `$XDG_DATA_HOME/icons/hicolor/<size>x<size>/apps/rekordbox.png`. The .desktop
+  files name it as `Icon=rekordbox`; with no assets, the `Icon=` line is removed
+  rather than left dangling. The icon cache is refreshed only when
+  `hicolor/index.theme` exists. Recorded paths let `--uninstall` remove exactly
+  those PNGs, since binary files cannot carry the text marker.
 - **Menu entry:** `~/.local/share/applications/rekordbox.desktop`.
+- **Desktop shortcut:** `$RBR_DESKTOP_DIR`, else `xdg-user-dir DESKTOP`, else
+  `~/Desktop`, written from the same body, `chmod 755`, with a best-effort
+  `gio set … metadata::trusted true`. The resolved directory must already exist
+  (or `RBR_DESKTOP_DIR` must be set); `$HOME` from `xdg-user-dir` is treated as
+  "no desktop directory", never as a target. The path is recorded in
+  `state/desktop_shortcut` so uninstall finds it after an xdg-user-dirs change.
 - **Duplicate hiding:** upstream's package installs a system-wide
   `rekordbox-wine.desktop`. A user-level `rekordbox-wine.desktop` containing
   `Hidden=true` shadows it, so the menu shows one rekordbox and it goes through
   the wrapper. A user-customised file with that name is left alone (with a
   warning that the menu may show two entries).
 
-Never overwrite a `.desktop` entry the user wrote. Replaced entries are backed up
-with a timestamp suffix. `update-desktop-database` is run when available.
+Never overwrite a `.desktop` entry the user wrote. Replaced entries and
+shortcuts are backed up with a timestamp suffix. `update-desktop-database` is
+run when available.
 
 Template (`templates/rekordbox.desktop.in`):
 
@@ -390,6 +407,7 @@ Type=Application
 Name=rekordbox
 Comment=Pioneer DJ rekordbox (isolated Wine)
 Exec=__EXEC__
+Icon=__ICON__
 Terminal=false
 Categories=AudioVideo;Audio;Music;
 StartupWMClass=rekordbox.exe
@@ -400,7 +418,7 @@ X-Rekordbox-Linux-Installer=true
 
 - `Exec` **must** point to the installer's wrapper (`~/.local/bin/rekordbox`), never to Wine directly. This preserves the system-Wine isolation guarantee.
 - **No `MimeType` or file associations.** rekordbox does not need to open arbitrary files from the file manager, and adding MIME types risks interfering with Wine's own file associations.
-- **No icon line** unless an icon is shipped. A missing icon falls back to a generic application icon, which is acceptable. If MrNorm's package ships an icon, extend the template to reference it.
+- **Ship the icon.** `Icon=` must be a themed name that resolves under the user `hicolor` tree, or an absolute path that exists; never point at a file the installer did not install. The artwork is AlphaTheta's, taken from the app itself; this repo only tiles and resizes it.
 - **`StartupWMClass=rekordbox.exe`** improves taskbar grouping on GNOME and KDE. If the actual class differs in testing, adjust the template.
 
 ### 6.10 `lib/verify.sh`
@@ -514,6 +532,9 @@ Work is complete when all of the following hold:
 - [ ] A `.desktop` entry exists at `~/.local/share/applications/rekordbox.desktop`, its `Exec` resolves to the wrapper, and it appears in the application menu after `update-desktop-database`.
 - [ ] An existing `.desktop` entry that already points at a wrapper is left untouched.
 - [ ] Upstream's duplicate menu entry is hidden, unless the user customised that filename.
+- [ ] The rekordbox icon is installed at every shipped size under `~/.local/share/icons/hicolor`, the menu entry names it (`Icon=rekordbox`), and `--uninstall` removes exactly the recorded PNGs while leaving a user's own `rekordbox` icon alone.
+- [ ] A desktop shortcut exists at the resolved desktop directory, launches the wrapper, is executable and managed, and is removed by `--uninstall`; a user-written shortcut at the same name is left untouched.
+- [ ] With the icon assets missing, the entry is still valid and carries no `Icon=` line (`tests/integration.sh`).
 - [ ] `shellcheck` passes on every `.sh` file (`tests/shellcheck.sh`).
 - [ ] Re-running `install.sh` on an installed system offers verification, not reinstall.
 - [ ] `--uninstall` removes only installer-managed files and prints how to remove the package and library.
@@ -596,6 +617,7 @@ These were open when the spec was written; they are answered here against the
 - **Do not invent upstream behavior.** If a script name or path differs from this document, update the document and the code together.
 - Surface the three caveats (FLX4 unconfirmed; CDJ export unvalidated; 7.2.19 crashes) in user-facing output, not just the README.
 - The `.desktop` `Exec` must resolve to the wrapper—never to Wine directly—or the system-Wine isolation guarantee is broken.
+- Desktop integration is managed but reversible: the icon, both entries and the shortcut are recorded so `--uninstall` removes only those. Never clobber a file the user wrote, and never invent `~/Desktop` when the session has none.
 - Every mutating command goes through `run()` or `sudo_run()`; that is what makes `--dry-run` trustworthy. `tests/dry-run.sh` enforces it with poisoned `wine` and `sudo` shims. Long steps go through `run_long()` for the same reason.
 - The default rekordbox target is the newest **measured** build (`lib/rekordbox-version.sh`), never "whatever the vendor publishes". Older measured builds come from the ver. 7 FAQ archive; do not invent CDN paths, and do not pin a hash you have not verified.
 - Do not add a `wine` invocation, a `99-` udev rule, a `plugdev` group, a hardcoded DDJ-400 PID, or a `.desktop` `Exec` that bypasses the wrapper.

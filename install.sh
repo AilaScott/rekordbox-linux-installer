@@ -74,8 +74,9 @@ Options:
                                 measured. Without it the installer refuses an
                                 unmeasured build and tells you what to do.
                                 --force does NOT imply this.
-  --uninstall                   Remove the wrapper, menu entries, support
-                                files, and installer-created udev rules.
+  --uninstall                   Remove the wrapper, menu entries, desktop
+                                shortcut, icon, support files, and any
+                                installer-created udev rules.
   --force                       Proceed on an untested host or too-old distro.
   -h, --help                    Show this help.
 
@@ -455,7 +456,9 @@ repair_integration() {
     install_support_tree
     install_wrapper
     install_controller_rule
+    install_icon
     install_desktop_entry
+    install_desktop_shortcut
     verify_main
 }
 
@@ -571,7 +574,9 @@ main() {
     install_support_tree
     install_wrapper
     install_controller_rule
+    install_icon
     install_desktop_entry
+    install_desktop_shortcut
     maybe_install_rekordbox
 
     if ((DRY_RUN)); then

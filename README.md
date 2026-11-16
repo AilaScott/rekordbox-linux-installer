@@ -10,8 +10,8 @@ touching your distribution's Wine.
 
 It detects `pacman`, `apt-get`, `dnf`, or Docker and dispatches to the right
 backend: MrNorm's native package on Arch/Debian/Fedora, or lewinfox's container
-as a fallback. Then it installs a launcher wrapper, a menu entry, and controller
-access.
+as a fallback. Then it installs a launcher wrapper, a menu entry and desktop
+shortcut with the rekordbox logo, and controller access.
 
 **Read [docs/README.md](docs/README.md) for the support matrix, caveats,
 troubleshooting, and uninstall instructions.**

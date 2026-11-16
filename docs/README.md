@@ -42,12 +42,22 @@ All three caveats are printed again at the end of every install and verification
 | Launcher | `/usr/bin/rekordbox-wine` | `run.sh` from the checkout |
 | Wrapper | `~/.local/bin/rekordbox` | same |
 | Menu entry | `~/.local/share/applications/rekordbox.desktop` | same |
+| Icon | `~/.local/share/icons/hicolor/<size>/apps/rekordbox.png` | same |
+| Desktop shortcut | `~/Desktop/rekordbox.desktop` (or your `xdg-user-dir DESKTOP`) | same |
 | Controller access | upstream's vendor-wide udev rule, plus a per-device rule if you ask | per-device rule written on the host |
 | Support files | `~/.local/share/rekordbox-linux-installer` | same, plus the checkout |
 
 System Wine is never used. The wrapper execs either the package's own launcher
 or `run.sh`, and the `.desktop` `Exec` always points at the wrapper—never at
 `wine`.
+
+The icon is the rekordbox mark from the app itself, composited onto the
+vendor's own background colour (`#1B1A1F`) so it stays legible on light and
+dark panels. It is installed at eight sizes; the menu and the shortcut both
+reference it by name (`Icon=rekordbox`). If a session has no Desktop directory,
+the shortcut is skipped rather than inventing `~/Desktop`. On GNOME, the first
+launch asks you to right-click → **Allow Launching**; the installer sets the
+trust flag where it can, but GNOME keeps its own record.
 
 ## Requirements
 
@@ -275,6 +285,17 @@ rekordbox is installed, `--check` verifies the patches.
 **The menu entry launches nothing.**
 Run `./install.sh --repair`. It rewrites the wrapper and the entry, and backs up
 anything it replaces.
+
+**The icon is generic, or the desktop shortcut is missing.**
+Both are rewritten by `./install.sh --repair`. The icon lives in your user
+`hicolor` theme, so a panel that caches icons may need a logout. On GNOME, a
+desktop shortcut also needs the one-time right-click → **Allow Launching**; the
+installer sets the trust flag when it can, but GNOME stores that per file and
+may still ask.
+
+**The desktop shortcut was recreated after I deleted it.**
+`--repair` restores every managed file, shortcut included. Delete it again
+afterwards, or leave it—`--uninstall` removes it along with the rest.
 
 **Docker: "permission denied" on `/dev/snd` or the daemon.**
 The installer checks both before it commits to the Docker path. Add yourself to

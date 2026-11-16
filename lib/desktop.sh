@@ -12,6 +12,11 @@ _RBR_DESKTOP_SH=1
 MANAGED_MARKER='Managed by rekordbox-linux-installer'
 DESKTOP_MARKER='X-Rekordbox-Linux-Installer=true'
 
+# Sizes shipped in assets/icons, rendered from the app's own 256 px mark
+# composited onto the vendor's background colour (#1B1A1F). Committed as PNGs
+# so installing never needs ImageMagick.
+ICON_SIZES=(16 22 24 32 48 64 128 256)
+
 is_managed_file() {
     [[ -f $1 ]] || return 1
     grep -qF "$MANAGED_MARKER" "$1" || grep -qF "$DESKTOP_MARKER" "$1"
@@ -20,6 +25,157 @@ is_managed_file() {
 desktop_exec_value() {
     [[ -r $1 ]] || return 1
     sed -n 's/^Exec=//p' "$1" | head -1
+}
+
+desktop_icon_value() {
+    [[ -r $1 ]] || return 1
+    sed -n 's/^Icon=//p' "$1" | head -1
+}
+
+# Where the shipped icons live. The support tree carries a copy, so --repair
+# works after the checkout is deleted; tests point this at a fixture.
+icon_source_dir() {
+    printf '%s\n' "${RBR_ICON_SOURCE_DIR:-$SCRIPT_DIR/assets/icons}"
+}
+
+icon_source_available() {
+    local src
+    src=$(icon_source_dir)
+    [[ -d $src ]] || return 1
+    local f
+    for f in "$src"/rekordbox-*.png; do
+        [[ -f $f ]] && return 0
+    done
+    return 1
+}
+
+# True once the menu entry can name an icon that actually exists.
+icon_installed() {
+    local size
+    for size in "${ICON_SIZES[@]}"; do
+        [[ -f "$ICON_ROOT/${size}x${size}/apps/$ICON_NAME.png" ]] && return 0
+    done
+    return 1
+}
+
+install_icon() {
+    hdr "Application icon"
+    local src size file dest count=0
+    src=$(icon_source_dir)
+
+    if ! icon_source_available; then
+        warn "no icon assets in $src; the menu entry will fall back to a generic icon"
+        return 0
+    fi
+
+    for size in "${ICON_SIZES[@]}"; do
+        file="$src/rekordbox-$size.png"
+        [[ -f $file ]] || continue
+        dest="$ICON_ROOT/${size}x${size}/apps/$ICON_NAME.png"
+        if ((DRY_RUN)); then
+            printf '%s+%s install %s -> %s\n' "$C_DIM" "$C_RESET" "$file" "$dest"
+        else
+            ensure_dir "$(dirname "$dest")"
+            run cp -f "$file" "$dest"
+            record_created_file "$dest"
+        fi
+        count=$((count + 1))
+    done
+
+    if ((count == 0)); then
+        warn "icon assets in $src are unusable; the menu entry will use a generic icon"
+        return 0
+    fi
+    refresh_icon_cache
+    pass "installed $count icon size(s) as '$ICON_NAME' under $ICON_ROOT"
+}
+
+# Only refresh a cache that exists: gtk-update-icon-cache refuses a directory
+# without index.theme, and an absent cache is not an error on any desktop.
+refresh_icon_cache() {
+    ((DRY_RUN)) && return 0
+    [[ -f "$ICON_ROOT/index.theme" ]] || return 0
+    command -v gtk-update-icon-cache >/dev/null 2>&1 || return 0
+    gtk-update-icon-cache -f -t "$ICON_ROOT" >/dev/null 2>&1 || true
+}
+
+# The .desktop body, shared by the menu entry and the desktop shortcut so the
+# two cannot drift. With no icon installed the Icon= line is removed rather
+# than left dangling at a name that resolves to nothing.
+desktop_entry_content() {
+    local content
+    content=$(<"$TEMPLATE_DIR/rekordbox.desktop.in")
+    content=${content//__EXEC__/$WRAPPER}
+    if icon_installed; then
+        content=${content//__ICON__/$ICON_NAME}
+    else
+        content=${content//$'\n'Icon=__ICON__/}
+    fi
+    printf '%s\n' "$content"
+}
+
+# The user's desktop directory, or failure when this session has none.
+# xdg-user-dir prints $HOME when no desktop directory is configured, which
+# must not be mistaken for one: writing rekordbox.desktop into $HOME is clutter.
+desktop_shortcut_dir() {
+    local dir=""
+    if [[ -n ${RBR_DESKTOP_DIR:-} ]]; then
+        printf '%s\n' "$RBR_DESKTOP_DIR"
+        return 0
+    fi
+    if command -v xdg-user-dir >/dev/null 2>&1; then
+        dir=$(xdg-user-dir DESKTOP 2>/dev/null || true)
+    fi
+    dir=${dir:-$HOME/Desktop}
+    [[ -n $dir && $dir != "$HOME" ]] || return 1
+    printf '%s\n' "$dir"
+}
+
+install_desktop_shortcut() {
+    hdr "Desktop shortcut"
+    local dir entry content
+    if ! dir=$(desktop_shortcut_dir); then
+        note "this session has no Desktop directory; skipping the shortcut"
+        return 0
+    fi
+    # A real run must not invent ~/Desktop; a test override may.
+    if [[ ! -d $dir && -z ${RBR_DESKTOP_DIR:-} ]]; then
+        note "$dir does not exist; skipping the shortcut"
+        return 0
+    fi
+    entry="$dir/rekordbox.desktop"
+
+    if ((DRY_RUN)); then
+        [[ -d $dir ]] || printf '%s+%s mkdir -p %q\n' "$C_DIM" "$C_RESET" "$dir"
+        printf '%s+%s write %s (Exec=%s)\n' "$C_DIM" "$C_RESET" "$entry" "$WRAPPER"
+        printf '%s+%s chmod 755 %s\n' "$C_DIM" "$C_RESET" "$entry"
+        if command -v gio >/dev/null 2>&1; then
+            printf '%s+%s gio set %s metadata::trusted true\n' "$C_DIM" "$C_RESET" "$entry"
+        fi
+        return 0
+    fi
+
+    [[ -d $dir ]] || ensure_dir "$dir"
+
+    if [[ -e $entry ]] && ! is_managed_file "$entry"; then
+        local backup
+        backup="$entry.bak.$(timestamp)"
+        cp -a "$entry" "$backup"
+        warn "existing $entry backed up to $backup"
+    fi
+
+    content=$(desktop_entry_content)
+    printf '%s\n' "$content" >"$entry"
+    # Most desktops will not launch a .desktop file that is not executable.
+    chmod 755 "$entry"
+    pass "installed $entry -> $WRAPPER"
+
+    # GNOME needs this metadata flag; everywhere else it is harmless. Best
+    # effort only: the user can still right-click -> Allow Launching.
+    if command -v gio >/dev/null 2>&1; then
+        gio set "$entry" metadata::trusted true >/dev/null 2>&1 || true
+    fi
+    write_state desktop_shortcut "$entry"
 }
 
 install_support_tree() {
@@ -33,6 +189,9 @@ install_support_tree() {
         run cp -a "$SCRIPT_DIR/install.sh" "$SUPPORT_DIR/install.sh"
         run cp -a "$SCRIPT_DIR/lib" "$SUPPORT_DIR/"
         run cp -a "$SCRIPT_DIR/templates" "$SUPPORT_DIR/"
+        if [[ -d $SCRIPT_DIR/assets ]]; then
+            run cp -a "$SCRIPT_DIR/assets" "$SUPPORT_DIR/"
+        fi
         pass "copied installer files to $SUPPORT_DIR"
     fi
 
@@ -119,10 +278,15 @@ install_desktop_entry() {
     hdr "Application menu"
     local entry="$APPS_DIR/rekordbox.desktop"
     local hidden="$APPS_DIR/rekordbox-wine.desktop"
-    local exec_value content
+    local exec_value content icon_note=""
+
+    icon_note=", Icon=$ICON_NAME"
+    if ((DRY_RUN)) && ! icon_installed && ! icon_source_available; then
+        icon_note=""
+    fi
 
     if ((DRY_RUN)); then
-        printf '%s+%s write %s (Exec=%s)\n' "$C_DIM" "$C_RESET" "$entry" "$WRAPPER"
+        printf '%s+%s write %s (Exec=%s%s)\n' "$C_DIM" "$C_RESET" "$entry" "$WRAPPER" "$icon_note"
         printf '%s+%s write %s (Hidden=true)\n' "$C_DIM" "$C_RESET" "$hidden"
         return 0
     fi
@@ -145,8 +309,7 @@ install_desktop_entry() {
         fi
     fi
 
-    content=$(<"$TEMPLATE_DIR/rekordbox.desktop.in")
-    content=${content//__EXEC__/$WRAPPER}
+    content=$(desktop_entry_content)
     printf '%s\n' "$content" >"$entry"
     chmod 644 "$entry"
     pass "installed $entry -> $WRAPPER"

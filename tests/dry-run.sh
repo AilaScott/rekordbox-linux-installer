@@ -22,6 +22,10 @@ export XDG_CONFIG_HOME="$HOME/.config"
 export PATH="$FAKE:$PATH"
 export WINE_CALLED="$TMP/wine-called"
 export SUDO_CALLED="$TMP/sudo-called"
+# Keep the shortcut printing inside the throwaway tree; without this the run
+# would look at the real ~/Desktop before deciding to skip.
+export RBR_DESKTOP_DIR="$TMP/Desktop"
+mkdir -p "$RBR_DESKTOP_DIR"
 
 failures=0
 fail() {
@@ -89,6 +93,19 @@ run_backend arch 'bash .*install\.sh'
 run_backend debian 'build-deb\.sh'
 run_backend fedora 'build-rpm\.sh'
 run_backend docker 'make container'
+
+# The desktop integration is printed too: an icon copy per size and the
+# shortcut write, with no files touched.
+if grep -q 'icons/hicolor/256x256/apps/rekordbox.png' "$TMP/arch.out"; then
+    ok "dry run prints the icon install"
+else
+    fail "the dry run did not print the icon install"
+fi
+if grep -qF "$RBR_DESKTOP_DIR/rekordbox.desktop" "$TMP/arch.out"; then
+    ok "dry run prints the desktop shortcut"
+else
+    fail "the dry run did not print the desktop shortcut"
+fi
 
 if [[ -e $WINE_CALLED ]]; then
     fail "the installer invoked wine from PATH"

@@ -4,6 +4,7 @@ Type=Application
 Name=rekordbox
 Comment=Pioneer DJ rekordbox (isolated Wine)
 Exec=__EXEC__
+Icon=__ICON__
 Terminal=false
 Categories=AudioVideo;Audio;Music;
 StartupWMClass=rekordbox.exe

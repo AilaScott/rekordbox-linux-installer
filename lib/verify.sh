@@ -210,6 +210,51 @@ verify_desktop() {
     fi
 }
 
+# The icon and the shortcut are integration, not runtime: warn, never fail.
+verify_icon() {
+    local entry="$APPS_DIR/rekordbox.desktop" value found="" f
+    [[ -f $entry ]] || return 0
+    value=$(desktop_icon_value "$entry" || true)
+    if [[ -z $value ]]; then
+        warn "desktop entry has no Icon= line; the menu shows a generic icon"
+        note "Re-run: $SUPPORT_DIR/install.sh --repair"
+        return 0
+    fi
+    if [[ $value == /* ]]; then
+        if [[ -r $value ]]; then
+            pass "desktop icon: $value"
+        else
+            warn "desktop entry names an icon that does not exist: $value"
+            note "Re-run: $SUPPORT_DIR/install.sh --repair"
+        fi
+        return 0
+    fi
+    for f in "$ICON_ROOT"/*/apps/"$value".*; do
+        [[ -f $f ]] && { found=$f; break; }
+    done
+    if [[ -n $found ]]; then
+        pass "desktop icon '$value' resolves to $found"
+    else
+        warn "icon '$value' is not installed under $ICON_ROOT; the menu shows a generic icon"
+        note "Re-run: $SUPPORT_DIR/install.sh --repair"
+    fi
+}
+
+verify_desktop_shortcut() {
+    local shortcut
+    shortcut=$(read_state desktop_shortcut)
+    [[ -n $shortcut ]] || return 0
+    if [[ ! -f $shortcut ]]; then
+        warn "desktop shortcut is gone: $shortcut"
+        note "Re-run: $SUPPORT_DIR/install.sh --repair"
+    elif [[ ! -x $shortcut ]]; then
+        warn "desktop shortcut is not executable, so many desktops will not launch it: $shortcut"
+        note "chmod 755 \"$shortcut\""
+    else
+        pass "desktop shortcut: $shortcut"
+    fi
+}
+
 verify_usb_export() {
     local base pdb="" checker="" out
     for base in "/run/media/$USER" "/media/$USER" /mnt; do
@@ -280,6 +325,8 @@ verify_main() {
     verify_rekordbox_version
     verify_controller
     verify_desktop
+    verify_icon
+    verify_desktop_shortcut
     verify_usb_export
 
     hdr "Summary"
