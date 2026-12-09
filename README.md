@@ -3,11 +3,36 @@
 Install Pioneer DJ's rekordbox on Linux through an isolated, patched Wine—without
 touching your distribution's Wine.
 
+## Quick start
+
 ```sh
-./install.sh --dry-run   # see every command, change nothing
-./install.sh             # do it
+git clone https://github.com/AilaScott/rekordbox-linux-installer.git
+cd rekordbox-linux-installer
+
+./install.sh --dry-run     # see every command it would run, change nothing
+./install.sh               # do it
 ```
 
+The installer runs as your user. It uses `sudo` only to install packages and to
+write module and udev configuration under `/etc`.
+
+When it finishes, launch rekordbox from your application menu, or run:
+
+```sh
+rekordbox
+```
+
+### If `~/.local/bin` is not on your `PATH`
+
+The installer warns about this. Either add it:
+
+```sh
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+```
+
+or call the wrapper by its full path: `~/.local/bin/rekordbox`.
+
+---
 It detects `pacman`, `apt-get`, `dnf`, or Docker and dispatches to the right
 backend: MrNorm's native package on Arch/Debian/Fedora, or lewinfox's container
 as a fallback. Then it installs a launcher wrapper, a menu entry and desktop
