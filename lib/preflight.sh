@@ -257,15 +257,35 @@ preflight_usb() {
         warn "lsblk not found; cannot inspect removable drives"
         return 0
     fi
-    local bad
-    bad=$(lsblk -f -n -o NAME,FSTYPE,TRAN,RM 2>/dev/null \
-        | awk '$2 != "" && $2 != "vfat" && ($3 == "usb" || $4 == 1) {print $1 " (" $2 ")"}')
+    local bad parts name unreadable=""
+    bad=$(lsblk_table \
+        | awk -F'\t' '($3 == "usb" || $4 == "1") && $2 != "" && $2 != "vfat" {print $1 " (" $2 ")"}')
     if [[ -n $bad ]]; then
         warn "removable drive(s) not formatted FAT32: $bad"
         note "rekordbox only accepts FAT32 for USB export; back up and reformat with explicit consent."
     else
         pass "no non-FAT32 removable drive detected (a stick may be inserted later)"
     fi
+
+    # Wine's mountmgr opens the block device to read the FAT boot sector.
+    # udisks gives the seat user the mounted filesystem, not the device node,
+    # so a stick can browse fine and still be invisible to rekordbox.
+    parts=$(usb_vfat_partitions)
+    [[ -n $parts ]] || return 0
+    while IFS= read -r name; do
+        [[ -n $name ]] || continue
+        [[ -r /dev/$name ]] || unreadable="${unreadable:+$unreadable }/dev/$name"
+    done <<<"$parts"
+    if [[ -z $unreadable ]]; then
+        pass "attached FAT32 stick(s) are readable by $USER"
+        return 0
+    fi
+    warn "FAT32 stick(s) not readable by $USER: $unreadable"
+    note "Wine then reports the volume as NTFS with serial 0000-0000, and"
+    note "rekordbox marks the stick as an inaccessible device (upstream issue #6)."
+    note "This install adds a scoped udev rule for it (opt out with --no-usb-access)."
+    note "For the current session only:"
+    note "  sudo setfacl -m \"u:$USER:r--\" ${unreadable%% *}"
 }
 
 preflight_docker() {

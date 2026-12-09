@@ -139,6 +139,7 @@ rekordbox-linux-installer/
 ├── templates/
 │   ├── 60-rekordbox-controller.rules.in
 │   ├── 60-rekordbox-vendor.rules.in
+│   ├── 60-rekordbox-usb-access.rules.in
 │   ├── rekordbox.desktop.in
 │   ├── rekordbox-wine.hidden.desktop.in
 │   └── rekordbox.wrapper.in
@@ -176,7 +177,7 @@ Order of operations:
    `--dry-run`, `--preflight`, `--verify`, `--repair`, `--reinstall`,
    `--from-source`, `--upstream-ref`, `--docker-ref`, `--install-rekordbox`,
    `--rekordbox-version X.Y.Z`, `--rekordbox-exe PATH`, `--allow-unmeasured`,
-   `--uninstall`, `--force`, `--help`.
+   `--no-usb-access`, `--uninstall`, `--force`, `--help`.
 2. Refuse `EUID == 0`; start logging to
    `~/.cache/rekordbox-linux-installer/install.log`.
 3. Source `lib/detect.sh`; set `DISTRO_BACKEND` (or use the `--backend` override).
@@ -229,6 +230,7 @@ Checks that must pass before any backend runs. Each prints `PASS`, `WARN`, or `F
 - **PipeWire running:** `pw-cli info 0` succeeds. **Warning**, not hard fail.
 - **Kernel:** `/dev/ntsync`, `snd_seq_dummy`, running-kernel modules, rtkit. All warnings.
 - **FAT32 candidate:** if a USB stick is mounted, `lsblk -f` shows `vfat`. **Warning, not hard fail**—the stick may be inserted later.
+- **USB stick access:** for each attached `vfat` USB partition, `[ -r /dev/sdXN ]`. Unreadable is a **warning** with the exact symptom and the one-off ACL command; the install path adds the scoped udev rule.
 - **Docker preconditions** (Docker backend only): daemon reachable, `/dev/snd`, graphical session, `/dev/dri`.
 
 ### 6.4 `lib/backend-arch.sh`
@@ -360,6 +362,39 @@ a different file already covers the device, it reports that and stops. Files it
 creates are recorded in `$SUPPORT_DIR/state/created-files` so `--uninstall` can
 remove exactly those.
 
+#### USB stick access (`install_usb_access_rule`)
+
+A second, independent rule, installed by default and skipped with
+`--no-usb-access`:
+
+```udev
+ACTION=="add|change", SUBSYSTEM=="block", ENV{ID_BUS}=="usb", ENV{ID_FS_TYPE}=="vfat", TAG+="uaccess"
+```
+
+Wine's `mountmgr` runs as the desktop user and opens the partition to read the
+FAT boot sector. `udisks` grants the mounted filesystem, not the block device,
+so the open fails and Wine reports the volume as **NTFS with serial
+`0000-0000`**; rekordbox then marks a perfectly good FAT32 stick as an
+inaccessible device (upstream issue #6, patch `0011`/`RBW-FATSTATFS`). This is
+not a filesystem problem and never a reason to reformat, relabel, or rewrite
+`export.pdb`.
+
+- Scope: `vfat` on USB buses only. Never a bare `SUBSYSTEM=="block"`, never
+  `MODE="0666"`.
+- Same rules as the controller rule: `60-` prefix, `uaccess`, no-clobber,
+  recorded for `--uninstall`.
+- `find_usb_access_rule` treats an existing rule that combines `uaccess`, a
+  `block` subsystem, and `vfat` as coverage; nothing is written in that case.
+- `usb_vfat_partitions` is the shared probe: `lsblk -f -n -o NAME,FSTYPE,TRAN,RM`,
+  keeping `$2 == "vfat"` and `$3 == "usb" || $4 == 1`. `TRAN` is only reported on
+  the parent disk, but `RM` is inherited by its partitions.
+- Preflight warns when an attached `vfat` USB partition is not readable by the
+  user; verify warns the same way and names the ACL. Warn, never fail: a stick
+  may be attached and simply not in use.
+- Installing the rule reloads udev and triggers the `block` subsystem. The ACL
+  still arrives on the next replug; before that, the one-off
+  `sudo setfacl -m "u:$USER:r--" /dev/sdX1` works.
+
 ### 6.9 `lib/desktop.sh` — Desktop Entry Generation
 
 Generates a minimal, spec-compliant `.desktop` entry pointing at the wrapper. It
@@ -435,11 +470,15 @@ After any backend completes, run:
    newest measured version and the two commands that switch to it.
 4. udev coverage for the configured VID:PID or vendor `2b73`, and `hidraw`
    permissions/ACLs.
-5. The `.desktop` entry exists, its `Exec` resolves to the wrapper, and the
+5. Each attached `vfat` USB partition is readable by the user; warn, never
+   fail, and name the ACL otherwise.
+6. The `.desktop` entry exists, its `Exec` resolves to the wrapper, and the
    duplicate entry is hidden.
-6. If a stick is mounted, run `pdbcheck.py` on `export.pdb` and report the
-   structural verdict.
-7. Print the three caveats and a structured summary suitable for a bug report.
+7. If a stick is mounted, run `pdbcheck.py` on `export.pdb` and report the
+   structural verdict. A `FAIL:` line or an out-of-range table fails; the
+   demo-track probes being absent does not, because they only exist in
+   upstream's fixture (upstream issue #7).
+8. Print the three caveats and a structured summary suitable for a bug report.
 
 ### 6.11 `lib/rekordbox-version.sh` — Which rekordbox build
 
@@ -529,6 +568,9 @@ Work is complete when all of the following hold:
 - [ ] udev rule uses `--controller-vid-pid`; default is a prompt, not a hardcoded value.
 - [ ] Existing upstream udev rules are not overwritten; covered devices need no new rule.
 - [ ] Installer-created udev rules use a `60-` prefix and `uaccess`, never `99-` or `plugdev`.
+- [ ] The default install writes `60-rekordbox-usb-access.rules` scoped to USB-bus `vfat` partitions with `TAG+="uaccess"`, records it, and `--uninstall` removes it; `--no-usb-access` skips writing it and says why.
+- [ ] Preflight and `--verify` warn when an attached FAT32 USB partition is not readable by the user, and name the ACL; neither fails the run.
+- [ ] A real `export.pdb` without `pdbcheck.py`'s demo tracks is reported as structurally sound, not failed (`pdbcheck_structurally_sound`).
 - [ ] A `.desktop` entry exists at `~/.local/share/applications/rekordbox.desktop`, its `Exec` resolves to the wrapper, and it appears in the application menu after `update-desktop-database`.
 - [ ] An existing `.desktop` entry that already points at a wrapper is left untouched.
 - [ ] Upstream's duplicate menu entry is hidden, unless the user customised that filename.
@@ -621,3 +663,4 @@ These were open when the spec was written; they are answered here against the
 - Every mutating command goes through `run()` or `sudo_run()`; that is what makes `--dry-run` trustworthy. `tests/dry-run.sh` enforces it with poisoned `wine` and `sudo` shims. Long steps go through `run_long()` for the same reason.
 - The default rekordbox target is the newest **measured** build (`lib/rekordbox-version.sh`), never "whatever the vendor publishes". Older measured builds come from the ver. 7 FAQ archive; do not invent CDN paths, and do not pin a hash you have not verified.
 - Do not add a `wine` invocation, a `99-` udev rule, a `plugdev` group, a hardcoded DDJ-400 PID, or a `.desktop` `Exec` that bypasses the wrapper.
+- USB sticks fail in a way that looks like a bad filesystem but is not: Wine's `mountmgr` cannot read the partition node, so the volume is reported as NTFS with serial `0000-0000`. Check `[ -r /dev/sdXN ]` before blaming FAT32, and never reformat or relabel a user's stick to "fix" it.

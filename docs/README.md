@@ -45,6 +45,7 @@ All three caveats are printed again at the end of every install and verification
 | Icon | `~/.local/share/icons/hicolor/<size>/apps/rekordbox.png` | same |
 | Desktop shortcut | `~/Desktop/rekordbox.desktop` (or your `xdg-user-dir DESKTOP`) | same |
 | Controller access | upstream's vendor-wide udev rule, plus a per-device rule if you ask | per-device rule written on the host |
+| USB stick access | `60-rekordbox-usb-access.rules`: `uaccess` on USB-bus `vfat` partitions | same host rule |
 | Support files | `~/.local/share/rekordbox-linux-installer` | same, plus the checkout |
 
 System Wine is never used. The wrapper execs either the package's own launcher
@@ -162,6 +163,13 @@ removable drive, so rekordbox rejects it as badly formatted. The installer
 warns if it sees a non-FAT32 removable drive mounted, but it will not format
 anything—back up and reformat yourself, deliberately.
 
+Wine also has to read the partition's FAT boot sector to learn the volume
+serial. On a default desktop the block device is `root:disk` while `udisks`
+only grants you the mounted filesystem, so the installer adds a scoped udev
+rule (`60-rekordbox-usb-access.rules`: USB-bus `vfat` partitions get
+`uaccess`). Without it rekordbox shows a good stick as an inaccessible device;
+see [Troubleshooting](#troubleshooting). Opt out with `--no-usb-access`.
+
 After exporting, verification runs `pdbcheck.py` against any mounted
 `PIONEER/rekordbox/export.pdb` and reports whether the database is structurally
 sound. Remember the caveat above: that is not a CDJ test.
@@ -270,6 +278,35 @@ controller:
 grep snd_seq_dummy /proc/modules
 sudo modprobe -r snd_seq_dummy
 ```
+
+**rekordbox shows the USB stick as an inaccessible device.**
+The filesystem is usually fine. Wine's `mountmgr` runs as you and must read the
+partition's FAT boot sector; on a default desktop that device node is
+`root:disk`, and `udisks` gives you only the mounted filesystem. The open fails,
+Wine reports the volume as NTFS with serial `0000-0000`, and rekordbox rejects
+it. Check with:
+
+```sh
+ls -l /dev/sdX1          # brw-rw---- root disk
+getfacl /dev/sdX1        # no user: entry means Wine cannot read it
+```
+
+The installer adds `/etc/udev/rules.d/60-rekordbox-usb-access.rules`, which
+grants `uaccess` on `vfat` partitions on USB buses only. If it was skipped with
+`--no-usb-access`, or the stick was attached before the rule, run
+`./install.sh --repair`, or apply the ACL for the current session and relaunch
+rekordbox:
+
+```sh
+sudo setfacl -m "u:$USER:r--" /dev/sdX1
+```
+
+A stick whose serial is correct but whose name reads `NO NAME` is fine: Wine
+takes the label from the FAT boot sector, while `udisks` takes it from the
+root-directory entry. The serial is what rekordbox validates. This is upstream
+[issue #6](https://github.com/MrNorm/rekordbox-wine/issues/6); patch `0011`
+(`RBW-FATSTATFS`) would take the type, serial and label from `udisks` and make
+raw device access unnecessary, but it is not in the released package yet.
 
 **No audio from the controller's outputs.**
 Wine talks to ALSA directly while PipeWire owns the device. Upstream's shipped

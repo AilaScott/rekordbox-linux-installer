@@ -47,6 +47,9 @@ Options:
   --controller-vid-pid VID:PID  Add a hidraw rule for this controller.
                                 Example: --controller-vid-pid 2b73:0045
                                 Default: prompt if a terminal is available.
+  --no-usb-access               Skip the udev rule that lets Wine read the FAT32
+                                boot sector on USB sticks. Without it rekordbox
+                                marks an exported stick inaccessible.
   --backend NAME                Force arch, debian, fedora, or docker.
   --non-interactive             Never prompt. Fail if user input is needed.
   --dry-run                     Print every command, create nothing.
@@ -160,6 +163,7 @@ parse_args() {
                 shift
                 ;;
             --allow-unmeasured) ALLOW_UNMEASURED=1; shift ;;
+            --no-usb-access) NO_USB_ACCESS=1; shift ;;
             --non-interactive | -y) NON_INTERACTIVE=1; shift ;;
             --dry-run) DRY_RUN=1; shift ;;
             --force) FORCE=1; shift ;;
@@ -456,6 +460,7 @@ repair_integration() {
     install_support_tree
     install_wrapper
     install_controller_rule
+    install_usb_access_rule
     install_icon
     install_desktop_entry
     install_desktop_shortcut
@@ -574,6 +579,7 @@ main() {
     install_support_tree
     install_wrapper
     install_controller_rule
+    install_usb_access_rule
     install_icon
     install_desktop_entry
     install_desktop_shortcut

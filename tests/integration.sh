@@ -229,6 +229,118 @@ printf '# example: ATTRS{idVendor}=="2b73", ATTRS{idProduct}=="0045"\n' \
     >"$RULES_DIR/60-comment.rules"
 expect_not "comments do not count as coverage" covered 2b73 0045
 
+# ------------------------------------------------------------ USB stick access
+expect "the USB access rule template ships" \
+    test -f "$TEMPLATE_DIR/60-rekordbox-usb-access.rules.in"
+expect "the USB access rule does not use a 99- prefix" \
+    test -z "$(grep -F '99-' "$TEMPLATE_DIR/60-rekordbox-usb-access.rules.in")"
+expect "the USB access rule is scoped to USB vfat partitions" \
+    grep -qF 'ENV{ID_BUS}=="usb"' "$TEMPLATE_DIR/60-rekordbox-usb-access.rules.in"
+expect "the USB access rule names the vfat filesystem" \
+    grep -qF 'ENV{ID_FS_TYPE}=="vfat"' "$TEMPLATE_DIR/60-rekordbox-usb-access.rules.in"
+expect "the USB access rule grants uaccess" \
+    grep -qF 'TAG+="uaccess"' "$TEMPLATE_DIR/60-rekordbox-usb-access.rules.in"
+expect "the USB access rule is not world-writable" \
+    test -z "$(grep -F 'MODE="0666"' "$TEMPLATE_DIR/60-rekordbox-usb-access.rules.in")"
+expect "the USB access rule carries the managed marker" \
+    grep -qF "$MANAGED_MARKER" "$TEMPLATE_DIR/60-rekordbox-usb-access.rules.in"
+
+rm -f "$RULES_DIR"/*.rules
+usb_covered() {
+    find_usb_access_rule >/dev/null
+}
+expect_not "no USB access rule means uncovered" usb_covered
+
+# A CD-ROM-only uaccess rule must not be mistaken for FAT32 stick coverage.
+printf 'SUBSYSTEM=="block", ENV{ID_CDROM}=="1", TAG+="uaccess"\n' \
+    >"$RULES_DIR/70-cdrom.rules"
+expect_not "a CD-ROM uaccess rule does not cover sticks" usb_covered
+
+printf 'ACTION=="add|change", SUBSYSTEM=="block", ENV{ID_BUS}=="usb", ENV{ID_FS_TYPE}=="vfat", TAG+="uaccess"\n' \
+    >"$RULES_DIR/60-usb.rules"
+expect "an existing vfat uaccess rule covers sticks" usb_covered
+
+# The dry run must name the rule it would write, and --no-usb-access must not.
+rm -f "$RULES_DIR"/*.rules
+DRY_RUN=1
+if install_usb_access_rule >"$TMP/usb-install.out" 2>&1; then
+    t_ok "install_usb_access_rule is dry-run safe"
+else
+    t_fail "install_usb_access_rule failed under --dry-run"
+fi
+expect "the dry run names the USB access rule path" \
+    grep -qF '/etc/udev/rules.d/60-rekordbox-usb-access.rules' "$TMP/usb-install.out"
+
+rm -f "$RULES_DIR"/*.rules
+NO_USB_ACCESS=1
+install_usb_access_rule >"$TMP/usb-skip.out" 2>&1
+expect "opting out says the rule was skipped" \
+    grep -q 'skipped at your request' "$TMP/usb-skip.out"
+expect_not "opting out does not write the rule" \
+    grep -qF 'install root file' "$TMP/usb-skip.out"
+NO_USB_ACCESS=0
+
+# Device enumeration: TRAN lives on the parent disk, RM is inherited by the
+# partition, and the fixed disk's vfat partition must not be included. lsblk -P
+# is used because plain -o drops an empty TRAN field and shifts the columns.
+cat >"$FAKE/lsblk" <<'LSBLK'
+#!/usr/bin/env bash
+printf '%s\n' \
+  'NAME="sda" FSTYPE="" TRAN="usb" RM="1"' \
+  'NAME="sda1" FSTYPE="vfat" TRAN="" RM="1"' \
+  'NAME="nvme0n1" FSTYPE="" TRAN="nvme" RM="0"' \
+  'NAME="nvme0n1p1" FSTYPE="vfat" TRAN="nvme" RM="0"'
+LSBLK
+chmod 755 "$FAKE/lsblk"
+expect "usb_vfat_partitions finds the stick's FAT32 partition" \
+    test "$(usb_vfat_partitions)" = sda1
+expect_not "usb_vfat_partitions ignores the internal drive" \
+    grep -q nvme0n1p1 <<<"$(usb_vfat_partitions)"
+
+# An unreadable partition must be reported, with the remedy, but must not fail.
+cat >"$FAKE/lsblk" <<'LSBLK'
+#!/usr/bin/env bash
+printf '%s\n' 'NAME="rbrtest1" FSTYPE="vfat" TRAN="" RM="1"'
+LSBLK
+chmod 755 "$FAKE/lsblk"
+verify_usb_access >"$TMP/usb-unreadable.out" 2>&1
+expect "an unreadable FAT32 partition is a warning" \
+    grep -q 'WARN.*cannot read' "$TMP/usb-unreadable.out"
+expect "the warning names the ACL fix" \
+    grep -q 'setfacl -m' "$TMP/usb-unreadable.out"
+expect "the unreadable-partition check does not fail the run" \
+    test "$FAIL_COUNT" = 0
+
+cat >"$FAKE/lsblk" <<'LSBLK'
+#!/usr/bin/env bash
+printf '%s\n' 'NAME="null" FSTYPE="vfat" TRAN="" RM="1"'
+LSBLK
+chmod 755 "$FAKE/lsblk"
+verify_usb_access >"$TMP/usb-readable.out" 2>&1
+expect "a readable FAT32 partition passes" \
+    grep -q 'can read the FAT32' "$TMP/usb-readable.out"
+rm -f "$FAKE/lsblk"
+DRY_RUN=0
+
+# pdbcheck's demo-track probes only exist in upstream's fixture. A real library
+# must pass the structural check, and a real structural fault must still fail.
+printf 'VERDICT: PROBLEM -- see the FAIL/NOT FOUND lines above\n  string %s NOT FOUND\n' \
+    "'Demo Track 1'" >"$TMP/pdb-real.out"
+expect "a real library without the demo tracks is structurally sound" \
+    pdbcheck_structurally_sound "$(<"$TMP/pdb-real.out")"
+
+printf '  FAIL: implausible table count\nVERDICT: PROBLEM\n' >"$TMP/pdb-fail.out"
+expect_not "a FAIL line is a structural failure" \
+    pdbcheck_structurally_sound "$(<"$TMP/pdb-fail.out")"
+
+printf '  tracks 9 9000 OUT OF RANGE\nVERDICT: PROBLEM\n' >"$TMP/pdb-range.out"
+expect_not "an out-of-range table is a structural failure" \
+    pdbcheck_structurally_sound "$(<"$TMP/pdb-range.out")"
+
+printf 'Traceback (most recent call last):\n' >"$TMP/pdb-crash.out"
+expect_not "no verdict is not a pass" \
+    pdbcheck_structurally_sound "$(<"$TMP/pdb-crash.out")"
+
 # ----------------------------------------------------------- long-step progress
 # run_long wraps every 20-minute build. A failure it swallowed would make the
 # installer report a broken build as installed, so its exit status is load

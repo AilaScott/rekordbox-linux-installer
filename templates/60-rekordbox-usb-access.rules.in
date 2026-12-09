@@ -1,0 +1,8 @@
+# Managed by rekordbox-linux-installer.
+# Wine's mountmgr runs as the desktop user and must read the FAT boot sector to
+# identify FAT32 and its volume serial. Without read access to the partition it
+# reports NTFS with serial 0000-0000, and rekordbox marks the stick
+# inaccessible (upstream issue #6). Scope: vfat partitions on USB buses only.
+# The 60- prefix is load-bearing: systemd consumes TAG+="uaccess" in
+# 73-seat-late.rules, so a rule numbered above 73 grants nothing.
+ACTION=="add|change", SUBSYSTEM=="block", ENV{ID_BUS}=="usb", ENV{ID_FS_TYPE}=="vfat", TAG+="uaccess"

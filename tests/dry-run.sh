@@ -107,6 +107,33 @@ else
     fail "the dry run did not print the desktop shortcut"
 fi
 
+# The scoped FAT32 access rule is part of a default install: the dry run either
+# prints the rule it would write or reports an existing covering rule.
+if grep -qE '60-rekordbox-usb-access\.rules|FAT32 USB access is already granted' \
+    "$TMP/arch.out"; then
+    ok "dry run covers the USB stick access rule"
+else
+    fail "the dry run did not cover the USB stick access rule"
+fi
+
+# --no-usb-access must skip it and say so, rather than silently omitting it.
+opt_out="$TMP/usb-opt-out.out"
+if ! "$ROOT/install.sh" --backend arch --dry-run --non-interactive --force \
+    --controller-vid-pid 2b73:0045 --no-usb-access >"$opt_out" 2>&1; then
+    fail "--no-usb-access dry-run exited non-zero"
+elif ! grep -q 'skipped at your request' "$opt_out"; then
+    fail "--no-usb-access did not say the USB access rule was skipped"
+elif grep -q '60-rekordbox-usb-access\.rules\|FAT32 USB access is already granted' "$opt_out"; then
+    fail "--no-usb-access still installed or reported the USB access rule"
+else
+    ok "--no-usb-access skips the USB access rule"
+fi
+if "$ROOT/install.sh" --help 2>/dev/null | grep -q -- '--no-usb-access'; then
+    ok "--help documents --no-usb-access"
+else
+    fail "--help does not document --no-usb-access"
+fi
+
 if [[ -e $WINE_CALLED ]]; then
     fail "the installer invoked wine from PATH"
 else

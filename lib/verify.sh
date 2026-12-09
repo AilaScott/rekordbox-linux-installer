@@ -255,6 +255,43 @@ verify_desktop_shortcut() {
     fi
 }
 
+# Wine opens the block device to read the FAT boot sector; udisks grants the
+# seat user the mounted filesystem, not the node. Warn, never fail: a stick the
+# user cannot read may simply not be in use right now.
+verify_usb_access() {
+    local parts name unreadable="" total=0
+    parts=$(usb_vfat_partitions)
+    if [[ -z $parts ]]; then
+        note "no FAT32 stick attached; skipping the volume-access check"
+        return 0
+    fi
+    while IFS= read -r name; do
+        [[ -n $name ]] || continue
+        total=$((total + 1))
+        [[ -r /dev/$name ]] || unreadable="${unreadable:+$unreadable }/dev/$name"
+    done <<<"$parts"
+    if [[ -z $unreadable ]]; then
+        pass "Wine can read the FAT32 stick's boot sector ($total partition(s))"
+        return 0
+    fi
+    warn "Wine cannot read ${unreadable}, so rekordbox will show the stick as inaccessible"
+    note "Fix now:  sudo setfacl -m \"u:$USER:r--\" ${unreadable%% *}"
+    if find_usb_access_rule >/dev/null 2>&1; then
+        note "The rule is installed; replug the stick so udev applies it."
+    else
+        note "Persist it: $SUPPORT_DIR/install.sh --repair   (adds the scoped udev rule)"
+    fi
+}
+
+# pdbcheck.py flags the export as a problem when its hardcoded demo-track probes
+# are absent, which every real library is (upstream issue #7). Structural
+# failure is the header/table check: a FAIL line or a table out of range.
+pdbcheck_structurally_sound() {
+    local out=$1
+    [[ $out == *"VERDICT:"* ]] || return 1
+    ! grep -qE 'FAIL:|OUT OF RANGE' <<<"$out"
+}
+
 verify_usb_export() {
     local base pdb="" checker="" out
     for base in "/run/media/$USER" "/media/$USER" /mnt; do
@@ -285,10 +322,16 @@ verify_usb_export() {
 
     out=$(python3 "$checker" "$pdb" 2>&1 || true)
     printf '%s\n' "$out"
-    if [[ $out == *"VERDICT: structurally sound"* ]]; then
-        pass "export.pdb is structurally sound: $pdb"
+    if [[ $out != *"VERDICT:"* ]]; then
+        fail "pdbcheck did not produce a verdict: $pdb"
+    elif ! pdbcheck_structurally_sound "$out"; then
+        fail "export.pdb failed structural validation: $pdb"
     else
-        fail "export.pdb did not pass structural validation: $pdb"
+        pass "export.pdb header and tables are structurally sound: $pdb"
+        if [[ $out != *"VERDICT: structurally sound"* ]]; then
+            note "pdbcheck's demo-track probes are absent; that is expected for a real"
+            note "library (upstream issue #7). Structural validation only, not CDJ playback."
+        fi
     fi
 }
 
@@ -308,7 +351,8 @@ verify_main() {
     hdr "Verification"
     if ((DRY_RUN)); then
         note "Would verify: package, bundled Wine runtime, launcher, controller"
-        note "HID access, desktop entry, and export.pdb if a stick is mounted."
+        note "HID access, FAT32 stick access, desktop entry, and export.pdb if a"
+        note "stick is mounted."
         print_caveats
         return 0
     fi
@@ -324,6 +368,7 @@ verify_main() {
     verify_launcher "$backend"
     verify_rekordbox_version
     verify_controller
+    verify_usb_access
     verify_desktop
     verify_icon
     verify_desktop_shortcut
