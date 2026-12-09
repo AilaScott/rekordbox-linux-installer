@@ -82,7 +82,7 @@ which is how it downloads a measured build and unpacks the vendor zip.
 ## Quick start
 
 ```sh
-git clone https://github.com/<you>/rekordbox-linux-installer.git
+git clone https://github.com/AilaScott/rekordbox-linux-installer.git
 cd rekordbox-linux-installer
 
 ./install.sh --dry-run     # see every command it would run, change nothing
@@ -248,7 +248,7 @@ Installer commands:
 ```sh
 ./install.sh --preflight          # checks only, print the verdict
 ./install.sh --verify             # verify an existing installation
-./install.sh --repair             # rewrite wrapper, menu entry, and udev rule
+./install.sh --repair             # rewrite wrapper, menu entry, udev rules
 ./install.sh --reinstall          # install again
 ./install.sh --install-rekordbox  # newest measured rekordbox build
 ./install.sh --rekordbox-version 7.2.18
@@ -260,6 +260,12 @@ reinstall / cancel instead of silently reinstalling. A bare `rekordbox --install
 is routed through this installer, so the measured-version check applies there
 too; `rekordbox --install /path/to/Installer.exe` still passes straight through
 to the launcher.
+
+The installer copies itself to `~/.local/share/rekordbox-linux-installer`, so
+the wrapper and menu entry keep working after you delete the checkout. That copy
+is a snapshot, though: running its `install.sh` re-execs the checkout recorded at
+install time, so repairs use current code. If the checkout is gone, the snapshot
+runs standalone and says so.
 
 ---
 
@@ -361,6 +367,14 @@ make webview2
 ```
 
 Spotify logins are a known upstream limitation; see lewinfox's README.
+
+**A repair from the installed copy did not pick up an installer fix.**
+The copy under `~/.local/share/rekordbox-linux-installer` is a snapshot. It
+re-runs the checkout recorded at install time, but a snapshot made before that
+was recorded does not know where the checkout is. Run the checkout once
+(`cd rekordbox-linux-installer && ./install.sh --repair`); after that the
+snapshot follows it. If the checkout is gone, the snapshot is frozen—re-clone
+the repository for updates.
 
 **A build failed halfway.**
 Re-run the same command. Checkouts are cleaned before reuse, so a half-staged
