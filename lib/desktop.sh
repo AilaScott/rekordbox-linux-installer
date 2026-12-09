@@ -204,6 +204,11 @@ install_support_tree() {
     write_state backend "$DISTRO_BACKEND"
     write_state upstream_ref "$ref"
     write_state install_date "$(date -Is)"
+    # Remember where this snapshot came from so a repair run from the support
+    # tree can re-exec the checkout instead of using frozen code.
+    if [[ $SCRIPT_DIR != "$SUPPORT_DIR" ]]; then
+        write_state source_dir "$SCRIPT_DIR"
+    fi
     # A run that skips the backend (--install-rekordbox on an installed host)
     # has no checkout to inspect; keep the commit recorded by the real install
     # instead of blanking it.

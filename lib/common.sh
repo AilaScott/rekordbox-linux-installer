@@ -367,6 +367,32 @@ read_state() {
     fi
 }
 
+# The support tree is a snapshot: it carries no source of newer installer code.
+# If it recorded the checkout it was copied from, and that checkout still
+# exists, run that instead of repairing from a frozen copy. RBR_SNAPSHOT_REEXEC
+# is exported so a mis-recorded path cannot make this loop.
+maybe_reexec_from_source() {
+    [[ -n ${RBR_SNAPSHOT_REEXEC:-} ]] && return 0
+    [[ -n ${SCRIPT_DIR:-} && $SCRIPT_DIR == "$SUPPORT_DIR" ]] || return 0
+
+    local origin runner
+    origin=$(read_state source_dir)
+    [[ -n $origin ]] || return 0
+    origin=$(readlink -f "$origin" 2>/dev/null || true)
+    [[ -n $origin && $origin != "$SUPPORT_DIR" ]] || return 0
+
+    runner="$origin/install.sh"
+    if [[ ! -x $runner ]]; then
+        note "the checkout recorded at $origin is gone; using the installed snapshot"
+        note "Restore the checkout to pick up installer updates."
+        return 0
+    fi
+
+    note "using the checkout at $origin (the installed copy is a snapshot)"
+    export RBR_SNAPSHOT_REEXEC=1
+    exec "$runner" "$@"
+}
+
 record_created_file() {
     local path=$1 file="$SUPPORT_DIR/state/created-files"
     if ((DRY_RUN)); then

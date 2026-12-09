@@ -53,9 +53,10 @@ find_covering_rule() {
     return 1
 }
 
-# Prompts only when there is a terminal. The default is no controller, not a
-# hardcoded DDJ-400 PID.
+# Prompts only when there is a terminal and the device is not already covered.
+# The default is no per-device rule, not a hardcoded DDJ-400 PID.
 resolve_controller_vid_pid() {
+    local detected answer
     if [[ -n $CONTROLLER_VID_PID ]]; then
         if ! valid_vid_pid "$CONTROLLER_VID_PID"; then
             die "--controller-vid-pid must look like 2b73:0045 (four hex digits, colon, four hex digits)"
@@ -64,10 +65,16 @@ resolve_controller_vid_pid() {
         return 0
     fi
 
+    # The package ships a vendor-wide rule for 2b73, which covers the FLX4 and
+    # every other Pioneer/AlphaTheta controller. Asking for a VID:PID would only
+    # add a redundant device-specific rule.
+    if find_covering_rule 2b73 >/dev/null 2>&1; then
+        return 0
+    fi
+
     ((NON_INTERACTIVE)) && return 0
     [[ -t 0 ]] || return 0
 
-    local detected answer
     detected=$(lsusb 2>/dev/null \
         | sed -n 's/.*ID \([0-9a-fA-F]\{4\}\):\([0-9a-fA-F]\{4\}\).*/\1:\2/p' \
         | grep -i '^2b73:' \

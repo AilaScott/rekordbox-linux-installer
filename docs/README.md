@@ -16,10 +16,12 @@ controller access.
 
 ## Before you start: the caveats that matter
 
-- **Controllers are only confirmed on a DDJ-400.** The FLX4 (`2b73:0045`) is
-  class-compliant and very likely to work, but nobody has confirmed it. Other
-  hardware is untested. The installer deliberately does not hardcode a DDJ-400
-  product ID, and treats controller setup as optional.
+- **Controllers are confirmed on a DDJ-400 and an FLX4.** Upstream's
+  measurements use a DDJ-400. The FLX4 (`2b73:0045`) has since passed a full
+  performance pass on Zorin OS 18.2 with rekordbox 7.2.18—detection, PC MASTER
+  OUT, jog wheels, LEDs, pads, FX, and hot cues—with no per-device rule. Other
+  hardware is untested. The installer still does not hardcode a DDJ-400 product
+  ID, and treats controller setup as optional.
 - **USB export has never been read by a real CDJ.** Exported sticks are
   validated *structurally* with upstream's `pdbcheck.py`. That catches corrupt
   databases; it does not prove a CDJ will accept the stick.
@@ -137,7 +139,13 @@ Docker is the better answer there.
 Upstream's package ships a vendor-wide rule for Pioneer/AlphaTheta
 (`idVendor 2b73`). Every Pioneer controller is covered by it, including the
 FLX4, with no configuration. The installer detects that rule and leaves it
-alone.
+alone. When it is present, the installer does not ask for a VID:PID: a
+device-specific rule would only duplicate coverage.
+
+The FLX4 has been through a full performance pass on Zorin OS 18.2 with
+rekordbox 7.2.18 (detection, PC MASTER OUT, jog wheels, LEDs, pads, FX, hot
+cues). Upstream's own measurements still use a DDJ-400, and other hardware is
+untested.
 
 Pass a VID:PID when your controller is not covered—a different vendor, a
 distro without the package's rule, or the Docker path where nothing is installed
@@ -318,6 +326,12 @@ PipeWire sees the interface.
 It exits non-zero before rekordbox itself is installed—that is expected. Use
 `--verify` for the package-level check (`rbw-runtime-check`) instead. Once
 rekordbox is installed, `--check` verifies the patches.
+
+**`rekordbox-wine --check` says `60-pioneer-ddj.rules` is missing.**
+Its controller check looks only in `/etc/udev/rules.d`. The native package
+ships the same rule in `/usr/lib/udev/rules.d`, which udev reads just the same.
+Confirm with `ls /usr/lib/udev/rules.d/60-pioneer-ddj.rules`; the warning is
+upstream's narrow search, not a broken install.
 
 **The menu entry launches nothing.**
 Run `./install.sh --repair`. It rewrites the wrapper and the entry, and backs up

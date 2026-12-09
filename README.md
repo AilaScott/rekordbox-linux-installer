@@ -18,8 +18,9 @@ troubleshooting, and uninstall instructions.**
 
 Three things to know up front:
 
-- Controllers are confirmed on a **DDJ-400** only. The FLX4 (`2b73:0045`) is
-  expected to work but is **not confirmed**.
+- Controllers are confirmed on a **DDJ-400** (upstream) and an **FLX4**
+  (`2b73:0045`, full performance pass, rekordbox 7.2.18). Other hardware is
+  untested.
 - USB export is validated structurally, never read by a real CDJ, and rekordbox
   accepts **FAT32 only**.
 - rekordbox **7.2.19 crashes** on this Wine stack (unmeasured release). The

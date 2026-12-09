@@ -92,6 +92,25 @@ expect "lib copied" test -d "$SUPPORT_DIR/lib"
 expect "templates copied" test -d "$SUPPORT_DIR/templates"
 expect "icon assets copied" test -d "$SUPPORT_DIR/assets/icons"
 expect "backend recorded" test "$(read_state backend)" = debian
+expect "the checkout path is recorded for future repairs" \
+    test "$(read_state source_dir)" = "$ROOT"
+
+# A run from the installed snapshot must use the recorded checkout instead of
+# frozen code. The fake checkout proves the re-exec decision without building.
+REEXEC_CHECKOUT="$TMP/reexec-checkout"
+mkdir -p "$REEXEC_CHECKOUT"
+printf '#!/usr/bin/env bash\nprintf "REEXEC %%s\\n" "$*"\n' >"$REEXEC_CHECKOUT/install.sh"
+chmod 755 "$REEXEC_CHECKOUT/install.sh"
+printf '%s\n' "$REEXEC_CHECKOUT" >"$SUPPORT_DIR/state/source_dir"
+if "$SUPPORT_DIR/install.sh" --uninstall --dry-run --non-interactive \
+    >"$TMP/reexec.out" 2>&1; then
+    t_ok "a run from the snapshot exits cleanly after re-exec"
+else
+    t_fail "a run from the snapshot failed after re-exec"
+fi
+expect "a run from the snapshot re-execs the recorded checkout" \
+    grep -qF 'REEXEC --uninstall --dry-run --non-interactive' "$TMP/reexec.out"
+printf '%s\n' "$ROOT" >"$SUPPORT_DIR/state/source_dir"
 
 expect "wrapper installed" test -x "$WRAPPER"
 expect "wrapper points at the package launcher" \

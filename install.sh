@@ -93,8 +93,10 @@ Examples:
   ./install.sh --install-rekordbox --rekordbox-version 7.2.18
 
 Caveats:
-  * The FLX4 (2b73:0045) is expected to work but is NOT confirmed. Upstream's
-    measurements used a DDJ-400.
+  * Upstream's controller measurements used a DDJ-400. The FLX4 (2b73:0045) has
+    since passed a full performance pass on Zorin OS 18.2 with rekordbox 7.2.18:
+    detection, PC MASTER OUT, jog wheels, LEDs, pads, FX, and hot cues, with no
+    per-device rule. Other hardware is untested.
   * USB export is structurally validated, never verified in a real CDJ.
   * rekordbox accepts FAT32 USB sticks only; exFAT is rejected.
   * rekordbox: upstream has measured 7.2.17 and 7.2.18, and this installer
@@ -474,6 +476,10 @@ main() {
         usage
         exit 0
     fi
+
+    # Repairing from the installed snapshot would use frozen code. Prefer the
+    # checkout it was copied from when that checkout is still present.
+    maybe_reexec_from_source "$@"
 
     refuse_root
     setup_logging

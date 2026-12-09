@@ -12,7 +12,7 @@ Build a **cross-distro installer** (`rekordbox-linux-installer`) for running rek
 
 - Reimplementing Wine patches.
 - Modifying or invoking system Wine (`wine` on `$PATH`).
-- Supporting controllers beyond what upstream validates, without surfacing that as unconfirmed.
+- Supporting controllers beyond what upstream validates, without surfacing whether the report is upstream-measured or user-confirmed.
 - Claiming CDJ-verified USB export.
 - DE-specific menu placement, icon themes, or MIME associations.
 
@@ -44,7 +44,10 @@ the `v0.3.0` tree (`aa88b51`). Ships:
 **Known limitations:**
 
 - No exported stick has been verified in a real CDJ—only structurally validated.
-- Controller and PC MASTER OUT claims are verified on **DDJ-400**; other hardware is untested.
+- Controller and PC MASTER OUT claims are verified on **DDJ-400** upstream. The
+  **FLX4** (`2b73:0045`) has since passed a full performance pass on Zorin OS
+  18.2 with rekordbox 7.2.18 (detection, PC MASTER OUT, jog, LEDs, pads, FX, hot
+  cues) without a per-device rule. Other hardware is untested.
 - Desktop integration defaults to KDE; other DEs may need manual `.desktop` handling.
 
 ### `lewinfox/rekordbox-linux` — Docker fallback
@@ -78,7 +81,7 @@ These are non-negotiable. The installer must enforce them at runtime.
 |---|---|
 | **Never modify or use system Wine** | Upstream projects isolate Wine deliberately. The installer must not invoke `wine` from `$PATH` at any point. |
 | **FAT32 only for USB sticks** | Wine cannot report exFAT as a valid removable drive; rekordbox rejects exFAT as badly formatted. Warn when a non-FAT32 removable drive is present; never format without explicit, separate consent. |
-| **Controller VID:PID must be configurable** | Upstream validates on DDJ-400. FLX4 is `2b73:0045` and class-compliant, so *likely* to work but **unconfirmed**. Do not hardcode DDJ-400's PID. |
+| **Controller VID:PID must be configurable** | Upstream validates on DDJ-400. FLX4 is `2b73:0045` and has passed a user-confirmed full performance pass, but remains upstream-unmeasured. Do not hardcode DDJ-400's PID. |
 | **USB export is structurally validated, not CDJ-validated** | Surface this caveat at install time and in the README. |
 | **Do not run the installer as root** | Only package installation and udev writes use `sudo`. |
 | **Do not clobber existing udev rules** | MrNorm's package ships `60-pioneer-ddj.rules` for vendor `2b73`. Append a device-specific rule only when no existing rule covers the VID:PID; never overwrite. |
@@ -177,7 +180,10 @@ Order of operations:
    `--dry-run`, `--preflight`, `--verify`, `--repair`, `--reinstall`,
    `--from-source`, `--upstream-ref`, `--docker-ref`, `--install-rekordbox`,
    `--rekordbox-version X.Y.Z`, `--rekordbox-exe PATH`, `--allow-unmeasured`,
-   `--no-usb-access`, `--uninstall`, `--force`, `--help`.
+   `--no-usb-access`, `--uninstall`, `--force`, `--help`. If the entrypoint is
+   the installed snapshot (`$SUPPORT_DIR`), `maybe_reexec_from_source` re-runs
+   the recorded checkout's `install.sh` with the same arguments (guarded by
+   `RBR_SNAPSHOT_REEXEC`), so a repair uses current code.
 2. Refuse `EUID == 0`; start logging to
    `~/.cache/rekordbox-linux-installer/install.log`.
 3. Source `lib/detect.sh`; set `DISTRO_BACKEND` (or use the `--backend` override).
@@ -226,7 +232,7 @@ Checks that must pass before any backend runs. Each prints `PASS`, `WARN`, or `F
 - **Host tier:** see §4; this check may switch the backend to Docker or exit.
 - **Commands:** backend-specific (`curl`, `git`, `make`, `makepkg`/`fakeroot`). `unzip` is required only when this run will fetch rekordbox itself (no `--rekordbox-exe`, and no local installer for the requested version).
 - **Disk space:** backend-dependent, 6–20 GB free in `$HOME`.
-- **Controller present:** `lsusb` contains the configured VID:PID. Default behavior is to prompt the user to plug in the controller and run `lsusb | grep -i pioneer`. Absence is a warning.
+- **Controller present:** `lsusb` contains the configured VID:PID. Default behavior is to prompt only when no vendor-wide `2b73` rule exists; when it does, the FLX4 and every other Pioneer/AlphaTheta device are already covered and no per-device rule is needed. Absence is a warning.
 - **PipeWire running:** `pw-cli info 0` succeeds. **Warning**, not hard fail.
 - **Kernel:** `/dev/ntsync`, `snd_seq_dummy`, running-kernel modules, rtkit. All warnings.
 - **FAT32 candidate:** if a USB stick is mounted, `lsblk -f` shows `vfat`. **Warning, not hard fail**—the stick may be inserted later.
@@ -403,7 +409,11 @@ also writes the wrapper and installs the support tree.
 - **Support tree:** copies `install.sh`, `lib/`, `templates/`, and `assets/` to
   `$SUPPORT_DIR` (`~/.local/share/rekordbox-linux-installer`), fetches
   `pdbcheck.py` into `$SUPPORT_DIR/bin`, and records backend, upstream ref,
-  commit, and install date under `$SUPPORT_DIR/state`.
+  commit, install date, and the checkout path (`state/source_dir`) under
+  `$SUPPORT_DIR/state`. The snapshot cannot update itself: a run from
+  `$SUPPORT_DIR` re-execs the recorded checkout's `install.sh` when that
+  directory still exists, guarded by `RBR_SNAPSHOT_REEXEC` against loops. If the
+  checkout is gone, it runs standalone and says so.
 - **Wrapper:** `~/.local/bin/rekordbox`, owned by the installer (identified by a
   `Managed by rekordbox-linux-installer` comment). It execs
   `/usr/bin/rekordbox-wine` natively or `.../upstream/rekordbox-linux/run.sh`
@@ -565,7 +575,7 @@ Work is complete when all of the following hold:
 - [ ] Debian: `build-deb.sh` produces a `.deb`; `apt install` succeeds.
 - [ ] Fedora: `build-rpm.sh` produces an `.rpm`; `dnf install` succeeds.
 - [ ] Docker fallback: lewinfox image built with `make container`; host files written no-clobber; wrapper calls `run.sh`.
-- [ ] udev rule uses `--controller-vid-pid`; default is a prompt, not a hardcoded value.
+- [ ] udev rule uses `--controller-vid-pid`; default is no hardcoded value, and no redundant prompt when a vendor-wide `2b73` rule already covers the device.
 - [ ] Existing upstream udev rules are not overwritten; covered devices need no new rule.
 - [ ] Installer-created udev rules use a `60-` prefix and `uaccess`, never `99-` or `plugdev`.
 - [ ] The default install writes `60-rekordbox-usb-access.rules` scoped to USB-bus `vfat` partitions with `TAG+="uaccess"`, records it, and `--uninstall` removes it; `--no-usb-access` skips writing it and says why.
@@ -584,7 +594,7 @@ Work is complete when all of the following hold:
 - [ ] The default rekordbox install target is the newest **measured** build, downloaded from the vendor's ver. 7 FAQ archive when it is not local; `tests/version.sh` proves the index and policy offline.
 - [ ] An unmeasured release (e.g. 7.2.19) is refused without `--allow-unmeasured`, and `--force` does not override that (`tests/dry-run.sh`).
 - [ ] Long steps announce their expected duration, tick elapsed time, and honour `--dry-run` with a single `+` line (`run_long`).
-- [ ] README surfaces the FLX4-unconfirmed, CDJ-export-unvalidated, and 7.2.19-crashes caveats, and all three are printed at install time.
+- [ ] README surfaces the controller status precisely (DDJ-400 upstream-measured; FLX4 user-confirmed full pass, upstream-unmeasured; other hardware untested), plus CDJ-export-unvalidated and 7.2.19-crashes, and all are printed at install time.
 
 ---
 
@@ -657,7 +667,7 @@ These were open when the spec was written; they are answered here against the
 - Implement backends in order of confidence: Arch → Debian → Fedora → Docker.
 - Run `bash tests/all.sh` after every backend change.
 - **Do not invent upstream behavior.** If a script name or path differs from this document, update the document and the code together.
-- Surface the three caveats (FLX4 unconfirmed; CDJ export unvalidated; 7.2.19 crashes) in user-facing output, not just the README.
+- Surface the caveats (controller status: DDJ-400 upstream-measured, FLX4 user-confirmed but upstream-unmeasured, other hardware untested; CDJ export unvalidated; 7.2.19 crashes) in user-facing output, not just the README.
 - The `.desktop` `Exec` must resolve to the wrapper—never to Wine directly—or the system-Wine isolation guarantee is broken.
 - Desktop integration is managed but reversible: the icon, both entries and the shortcut are recorded so `--uninstall` removes only those. Never clobber a file the user wrote, and never invent `~/Desktop` when the session has none.
 - Every mutating command goes through `run()` or `sudo_run()`; that is what makes `--dry-run` trustworthy. `tests/dry-run.sh` enforces it with poisoned `wine` and `sudo` shims. Long steps go through `run_long()` for the same reason.

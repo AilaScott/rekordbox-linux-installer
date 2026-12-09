@@ -196,7 +196,11 @@ preflight_host_tier() {
 preflight_controller() {
     resolve_controller_vid_pid
     if [[ -z $CONTROLLER_VID_PID ]]; then
-        note "no controller VID:PID configured (fine if you are installing without one)"
+        if find_covering_rule 2b73 >/dev/null 2>&1; then
+            pass "Pioneer/AlphaTheta controllers use the package's vendor-wide rule"
+        else
+            note "no controller VID:PID configured (fine if you are installing without one)"
+        fi
         return 0
     fi
     if ! command -v lsusb >/dev/null 2>&1; then

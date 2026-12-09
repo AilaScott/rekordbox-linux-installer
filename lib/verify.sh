@@ -185,8 +185,10 @@ verify_controller() {
         if [[ -n $acl ]]; then
             pass "HID access: $acl"
         else
-            warn "no ACL for $USER on $node"
-            note "Replug the controller, or check 'ls -l $node'."
+            note "no ACL for $USER on $node"
+            note "WineUSB usually reaches the controller through usbfs, so this is not fatal."
+            note "If the controller is not detected, replug it, or run:"
+            note "  sudo udevadm trigger --subsystem-match=hidraw"
         fi
     fi
 }
@@ -337,8 +339,9 @@ verify_usb_export() {
 
 print_caveats() {
     hdr "Known limitations"
-    note "Controller: measured on a DDJ-400 only. The FLX4 (2b73:0045) is class-compliant"
-    note "and likely to work, but it is NOT confirmed. Other hardware is untested."
+    note "Controller: upstream measures on a DDJ-400. The FLX4 (2b73:0045) has"
+    note "passed a full performance pass on Zorin OS 18.2 with rekordbox 7.2.18,"
+    note "with no per-device rule. Other hardware is untested."
     note "USB export: the database is validated structurally by pdbcheck.py. No exported"
     note "stick has been read by a real CDJ, so export remains UNVALIDATED on hardware."
     note "USB media: rekordbox accepts FAT32 only. exFAT is rejected as badly formatted."
