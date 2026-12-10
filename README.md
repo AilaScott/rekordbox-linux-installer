@@ -49,13 +49,23 @@ Three things to know up front:
 - Controllers are confirmed on a **DDJ-400** (upstream) and an **FLX4**
   (`2b73:0045`, full performance pass, rekordbox 7.2.18). Other hardware is
   untested.
-- USB export has been read by a real deck: an **XDJ-AZ on firmware 1.30** loaded
-  and played a stick exported from rekordbox 7.2.18 on Linux, with no track
-  failures. One deck, one firmware; other hardware is untested. rekordbox
-  accepts **FAT32 only**.
+- USB export has one user-confirmed hardware pass: an **XDJ-AZ on firmware
+  1.30** loaded and played every track from a Linux-exported FAT32 stick. Other
+  decks and firmware are untested. rekordbox accepts **FAT32 only**.
 - rekordbox **7.2.19 crashes** on this Wine stack (unmeasured release). The
   installer picks the newest measured build, **7.2.18**, and refuses unmeasured
   versions unless you pass `--allow-unmeasured`.
+
+## Confirmed on hardware
+
+| Device | Result |
+|---|---|
+| DDJ-400 | **Upstream-measured**: detection, PC MASTER OUT, jog wheels, LEDs, pads, FX, hot cues |
+| FLX4 (`2b73:0045`) | **User-confirmed** full performance pass on Zorin OS 18.2 with rekordbox 7.2.18, no per-device rule |
+| XDJ-AZ, firmware 1.30 | **User-confirmed** export: loaded a `NO NAME` FAT32 stick exported from rekordbox 7.2.18 on Linux—never touched by Windows—and played every track with no failures |
+
+Rows marked user-confirmed are not upstream measurements. Everything not listed
+here is untested; send a report if you test another device.
 
 System Wine is never used or modified. The desktop entry always points at the
 installer's wrapper, which execs either the package's own launcher or lewinfox's
