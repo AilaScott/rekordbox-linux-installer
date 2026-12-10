@@ -13,7 +13,8 @@ Build a **cross-distro installer** (`rekordbox-linux-installer`) for running rek
 - Reimplementing Wine patches.
 - Modifying or invoking system Wine (`wine` on `$PATH`).
 - Supporting controllers beyond what upstream validates, without surfacing whether the report is upstream-measured or user-confirmed.
-- Claiming CDJ-verified USB export.
+- Claiming CDJ-verified USB export beyond the one user-confirmed XDJ-AZ
+  (firmware 1.30) result.
 - DE-specific menu placement, icon themes, or MIME associations.
 
 ---
@@ -43,7 +44,11 @@ the `v0.3.0` tree (`aa88b51`). Ships:
 
 **Known limitations:**
 
-- No exported stick has been verified in a real CDJ—only structurally validated.
+- One export has been read on hardware: a `NO NAME` FAT32 stick written by
+  rekordbox 7.2.18 on Linux (never touched Windows) loaded its full library and
+  played with no track failures on an **XDJ-AZ, firmware 1.30** (user-confirmed).
+  Upstream has not measured export; other decks and firmware versions are
+  untested. `pdbcheck.py` remains the automated structural check.
 - Controller and PC MASTER OUT claims are verified on **DDJ-400** upstream. The
   **FLX4** (`2b73:0045`) has since passed a full performance pass on Zorin OS
   18.2 with rekordbox 7.2.18 (detection, PC MASTER OUT, jog, LEDs, pads, FX, hot
@@ -82,7 +87,7 @@ These are non-negotiable. The installer must enforce them at runtime.
 | **Never modify or use system Wine** | Upstream projects isolate Wine deliberately. The installer must not invoke `wine` from `$PATH` at any point. |
 | **FAT32 only for USB sticks** | Wine cannot report exFAT as a valid removable drive; rekordbox rejects exFAT as badly formatted. Warn when a non-FAT32 removable drive is present; never format without explicit, separate consent. |
 | **Controller VID:PID must be configurable** | Upstream validates on DDJ-400. FLX4 is `2b73:0045` and has passed a user-confirmed full performance pass, but remains upstream-unmeasured. Do not hardcode DDJ-400's PID. |
-| **USB export is structurally validated, not CDJ-validated** | Surface this caveat at install time and in the README. |
+| **USB export has one user-confirmed hardware pass (XDJ-AZ, firmware 1.30), not an upstream measurement** | Record it precisely; never generalise it to "CDJ-verified". Surface the caveat at install time and in the README. |
 | **Do not run the installer as root** | Only package installation and udev writes use `sudo`. |
 | **Do not clobber existing udev rules** | MrNorm's package ships `60-pioneer-ddj.rules` for vendor `2b73`. Append a device-specific rule only when no existing rule covers the VID:PID; never overwrite. |
 | **udev rules must sort below `73-seat-late.rules`** | systemd consumes `TAG+="uaccess"` at 73. A `99-` rule parses cleanly and grants nothing; upstream shipped exactly that bug. Use the `60-` prefix. |
@@ -594,7 +599,7 @@ Work is complete when all of the following hold:
 - [ ] The default rekordbox install target is the newest **measured** build, downloaded from the vendor's ver. 7 FAQ archive when it is not local; `tests/version.sh` proves the index and policy offline.
 - [ ] An unmeasured release (e.g. 7.2.19) is refused without `--allow-unmeasured`, and `--force` does not override that (`tests/dry-run.sh`).
 - [ ] Long steps announce their expected duration, tick elapsed time, and honour `--dry-run` with a single `+` line (`run_long`).
-- [ ] README surfaces the controller status precisely (DDJ-400 upstream-measured; FLX4 user-confirmed full pass, upstream-unmeasured; other hardware untested), plus CDJ-export-unvalidated and 7.2.19-crashes, and all are printed at install time.
+- [ ] README surfaces the controller status precisely (DDJ-400 upstream-measured; FLX4 user-confirmed full pass, upstream-unmeasured; other hardware untested), plus the one-deck USB export result (XDJ-AZ, firmware 1.30; upstream-unmeasured, other hardware untested) and 7.2.19-crashes, and all are printed at install time.
 
 ---
 
@@ -667,7 +672,7 @@ These were open when the spec was written; they are answered here against the
 - Implement backends in order of confidence: Arch → Debian → Fedora → Docker.
 - Run `bash tests/all.sh` after every backend change.
 - **Do not invent upstream behavior.** If a script name or path differs from this document, update the document and the code together.
-- Surface the caveats (controller status: DDJ-400 upstream-measured, FLX4 user-confirmed but upstream-unmeasured, other hardware untested; CDJ export unvalidated; 7.2.19 crashes) in user-facing output, not just the README.
+- Surface the caveats (controller status: DDJ-400 upstream-measured, FLX4 user-confirmed but upstream-unmeasured, other hardware untested; USB export user-confirmed on one XDJ-AZ running firmware 1.30, upstream-unmeasured, other decks untested; 7.2.19 crashes) in user-facing output, not just the README.
 - The `.desktop` `Exec` must resolve to the wrapper—never to Wine directly—or the system-Wine isolation guarantee is broken.
 - Desktop integration is managed but reversible: the icon, both entries and the shortcut are recorded so `--uninstall` removes only those. Never clobber a file the user wrote, and never invent `~/Desktop` when the session has none.
 - Every mutating command goes through `run()` or `sudo_run()`; that is what makes `--dry-run` trustworthy. `tests/dry-run.sh` enforces it with poisoned `wine` and `sudo` shims. Long steps go through `run_long()` for the same reason.

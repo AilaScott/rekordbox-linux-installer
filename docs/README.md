@@ -22,9 +22,14 @@ controller access.
   OUT, jog wheels, LEDs, pads, FX, and hot cues—with no per-device rule. Other
   hardware is untested. The installer still does not hardcode a DDJ-400 product
   ID, and treats controller setup as optional.
-- **USB export has never been read by a real CDJ.** Exported sticks are
-  validated *structurally* with upstream's `pdbcheck.py`. That catches corrupt
-  databases; it does not prove a CDJ will accept the stick.
+- **USB export has been read by a real deck once.** A FAT32 stick freshly
+  exported from rekordbox 7.2.18 on Linux—never written by Windows—loaded its
+  full library and played every track without failure on an **XDJ-AZ running
+  firmware 1.30** (user-confirmed). That is one deck on one firmware; other
+  players and firmware versions are untested, and upstream has not measured
+  export. Exported sticks are still validated *structurally* with upstream's
+  `pdbcheck.py`. That catches a corrupt database; it cannot promise playback on
+  your deck, but Windows is not required to make the stick readable.
 - **rekordbox 7.2.19 crashes on this Wine stack.** It is not a version upstream
   has measured, and it dies with *"Unexpected application error"* during
   startup. The installer therefore defaults to the newest **measured** build,
@@ -180,7 +185,13 @@ see [Troubleshooting](#troubleshooting). Opt out with `--no-usb-access`.
 
 After exporting, verification runs `pdbcheck.py` against any mounted
 `PIONEER/rekordbox/export.pdb` and reports whether the database is structurally
-sound. Remember the caveat above: that is not a CDJ test.
+sound.
+
+The export is written entirely by rekordbox under Wine; Windows never touches
+the stick. The one hardware pass so far is a `NO NAME` FAT32 stick exported from
+rekordbox 7.2.18 on Linux, which an **XDJ-AZ on firmware 1.30** loaded and
+played with no track failures. `pdbcheck.py` still cannot prove that for your
+player, so treat the structural verdict as a smoke test, not a guarantee.
 
 ---
 

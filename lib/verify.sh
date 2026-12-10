@@ -332,7 +332,8 @@ verify_usb_export() {
         pass "export.pdb header and tables are structurally sound: $pdb"
         if [[ $out != *"VERDICT: structurally sound"* ]]; then
             note "pdbcheck's demo-track probes are absent; that is expected for a real"
-            note "library (upstream issue #7). Structural validation only, not CDJ playback."
+            note "library (upstream issue #7). Structural validation only; it does not"
+            note "promise playback on every deck."
         fi
     fi
 }
@@ -342,8 +343,9 @@ print_caveats() {
     note "Controller: upstream measures on a DDJ-400. The FLX4 (2b73:0045) has"
     note "passed a full performance pass on Zorin OS 18.2 with rekordbox 7.2.18,"
     note "with no per-device rule. Other hardware is untested."
-    note "USB export: the database is validated structurally by pdbcheck.py. No exported"
-    note "stick has been read by a real CDJ, so export remains UNVALIDATED on hardware."
+    note "USB export: an XDJ-AZ on firmware 1.30 loaded and played a stick exported"
+    note "from rekordbox 7.2.18 on Linux, with no track failures. One deck and one"
+    note "firmware; other hardware is untested. pdbcheck.py validates structure only."
     note "USB media: rekordbox accepts FAT32 only. exFAT is rejected as badly formatted."
     note "Version: rekordbox 7.2.19 is unmeasured and produced \"unexpected application"
     note "error\" at startup on this Wine stack. Install a measured build (7.2.18) instead."

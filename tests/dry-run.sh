@@ -133,6 +133,12 @@ if "$ROOT/install.sh" --help 2>/dev/null | grep -q -- '--no-usb-access'; then
 else
     fail "--help does not document --no-usb-access"
 fi
+help_out=$("$ROOT/install.sh" --help 2>/dev/null || true)
+if [[ $help_out == *XDJ-AZ* && $help_out == *1.30* ]]; then
+    ok "--help states the XDJ-AZ export result precisely"
+else
+    fail "--help omits the XDJ-AZ firmware 1.30 export result"
+fi
 
 if [[ -e $WINE_CALLED ]]; then
     fail "the installer invoked wine from PATH"

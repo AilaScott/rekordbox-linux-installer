@@ -49,7 +49,9 @@ Three things to know up front:
 - Controllers are confirmed on a **DDJ-400** (upstream) and an **FLX4**
   (`2b73:0045`, full performance pass, rekordbox 7.2.18). Other hardware is
   untested.
-- USB export is validated structurally, never read by a real CDJ, and rekordbox
+- USB export has been read by a real deck: an **XDJ-AZ on firmware 1.30** loaded
+  and played a stick exported from rekordbox 7.2.18 on Linux, with no track
+  failures. One deck, one firmware; other hardware is untested. rekordbox
   accepts **FAT32 only**.
 - rekordbox **7.2.19 crashes** on this Wine stack (unmeasured release). The
   installer picks the newest measured build, **7.2.18**, and refuses unmeasured

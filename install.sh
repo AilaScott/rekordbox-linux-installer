@@ -97,7 +97,10 @@ Caveats:
     since passed a full performance pass on Zorin OS 18.2 with rekordbox 7.2.18:
     detection, PC MASTER OUT, jog wheels, LEDs, pads, FX, and hot cues, with no
     per-device rule. Other hardware is untested.
-  * USB export is structurally validated, never verified in a real CDJ.
+  * USB export: an XDJ-AZ on firmware 1.30 loaded and played a FAT32 stick
+    exported from rekordbox 7.2.18 on Linux, with no track failures. It had never
+    been touched by Windows. One deck, one firmware; other hardware is untested.
+    pdbcheck.py validates the database structure, not playback.
   * rekordbox accepts FAT32 USB sticks only; exFAT is rejected.
   * rekordbox: upstream has measured 7.2.17 and 7.2.18, and this installer
     defaults to the newest of those. rekordbox 7.2.19 is NOT measured and
