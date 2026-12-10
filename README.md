@@ -33,6 +33,9 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 or call the wrapper by its full path: `~/.local/bin/rekordbox`.
 
 ---
+
+## How it works
+
 It detects `pacman`, `apt-get`, `dnf`, or Docker and dispatches to the right
 backend: MrNorm's native package on Arch/Debian/Fedora, or lewinfox's container
 as a fallback. Then it installs a launcher wrapper, a menu entry and desktop

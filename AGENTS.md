@@ -155,7 +155,7 @@ rekordbox-linux-installer/
 │   └── dry-run.sh                # every backend, fake HOME, poisoned wine/sudo
 ├── docs/
 │   └── README.md                 # user-facing: support matrix, caveats, troubleshooting
-├── README.md                     # short pointer to docs/README.md
+├── README.md                     # quick start + caveat summary, points to docs/README.md
 ├── .shellcheckrc                 # disables SC2034 for cross-file globals
 └── AGENTS.md                     # this file
 ```
