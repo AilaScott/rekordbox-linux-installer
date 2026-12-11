@@ -62,21 +62,26 @@ Options:
   --upstream-ref REF            Pin Debian/Fedora builds to a tag or commit.
                                 Default: the latest GitHub release tag.
   --docker-ref REF              lewinfox checkout ref (default: master).
-  --install-rekordbox           Download and install rekordbox itself. Uses the
-                                newest version upstream has measured (7.2.18),
-                                not the newest version published.
+  --install-rekordbox           Install rekordbox itself. Uses the newest version
+                                upstream has measured (7.2.18), not the newest
+                                published. The vendor removes old builds from its
+                                archive, so you may need to supply the file.
   --rekordbox-version X.Y.Z     Install exactly this rekordbox version. A local
                                 installer is used when one is present; otherwise
-                                it is downloaded from the vendor's ver. 7 FAQ
-                                archive (faq-q700017), which keeps 7.2.17 and
-                                7.2.18. Implies --install-rekordbox.
+                                the vendor's rolling ver. 7 FAQ archive is tried.
+                                It keeps at most the previous release.
+                                Implies --install-rekordbox.
   --rekordbox-exe PATH          Install this exact installer (.exe or .zip).
-                                Skips the download and the version choice.
+                                Skips the download and the version choice. A zip
+                                with a pinned SHA256 is identified by its hash,
+                                so its filename does not have to match.
                                 Implies --install-rekordbox.
   --allow-unmeasured            Install a rekordbox release upstream has not
-                                measured. Without it the installer refuses an
-                                unmeasured build and tells you what to do.
-                                --force does NOT imply this.
+                                measured. Without a version, falls back to the
+                                newest build the vendor lists when the measured
+                                one is no longer downloadable. Without this flag
+                                an unmeasured build is refused. --force does NOT
+                                imply this.
   --uninstall                   Remove the wrapper, menu entries, desktop
                                 shortcut, icon, support files, and any
                                 installer-created udev rules.
@@ -106,7 +111,9 @@ Caveats:
     defaults to the newest of those. rekordbox 7.2.19 is NOT measured and
     produced "unexpected application error" at startup on this Wine stack.
     Unmeasured releases are refused unless --allow-unmeasured is given.
-    Previous builds: https://rekordbox.com/en/support/faq/v7/#faq-q700017
+    The vendor archive keeps at most one previous build and can drop a measured
+    build entirely; if it does, supply the file with --rekordbox-exe.
+    Archive: https://rekordbox.com/en/support/faq/v7/#faq-q700017
 EOF
 }
 
@@ -152,19 +159,23 @@ parse_args() {
             --rekordbox-version)
                 (($# >= 2)) || usage_error "--rekordbox-version needs a value (e.g. 7.2.18)"
                 REKORDBOX_VERSION=$2
+                REKORDBOX_EXPLICIT=1
                 shift 2
                 ;;
             --rekordbox-version=*)
                 REKORDBOX_VERSION=${1#*=}
+                REKORDBOX_EXPLICIT=1
                 shift
                 ;;
             --rekordbox-exe)
                 (($# >= 2)) || usage_error "--rekordbox-exe needs a path"
                 REKORDBOX_EXE=$2
+                REKORDBOX_EXPLICIT=1
                 shift 2
                 ;;
             --rekordbox-exe=*)
                 REKORDBOX_EXE=${1#*=}
+                REKORDBOX_EXPLICIT=1
                 shift
                 ;;
             --allow-unmeasured) ALLOW_UNMEASURED=1; shift ;;
@@ -178,7 +189,7 @@ parse_args() {
             --reinstall) REINSTALL=1; shift ;;
             --preflight) PREFLIGHT_ONLY=1; shift ;;
             --uninstall) UNINSTALL=1; shift ;;
-            --install-rekordbox) INSTALL_REKORDBOX=1; shift ;;
+            --install-rekordbox) INSTALL_REKORDBOX=1; REKORDBOX_EXPLICIT=1; shift ;;
             -h | --help) SHOW_HELP=1; shift ;;
             *) usage_error "unknown option: $1" ;;
         esac
@@ -265,10 +276,50 @@ no_backend() {
     die "install one of those, or use --backend to override the detection"
 }
 
+# Prints the measured/unmeasured verdict and returns 1 when the build must be
+# refused. Kept separate because a chosen file can change the version.
+rekordbox_policy_check() {
+    local version=$1 status
+    status=$(rekordbox_measured_status_with_fetch "$version")
+    case $status in
+        measured)
+            info "rekordbox $version is measured upstream; installing it"
+            return 0
+            ;;
+        unknown)
+            warn "cannot read the measured-version list; proceeding with $version"
+            note "Check the result afterwards: $SUPPORT_DIR/install.sh --verify"
+            return 0
+            ;;
+        unmeasured)
+            if ((ALLOW_UNMEASURED)); then
+                warn "rekordbox $version has NOT been measured upstream (--allow-unmeasured)"
+                note "An unmeasured release on this Wine stack produced"
+                note "\"unexpected application error\" at startup."
+                return 0
+            fi
+            hdr "rekordbox $version is not a measured version"
+            note "Upstream has measured: $(measured_rekordbox_summary)"
+            note "An unmeasured release on this Wine stack produced"
+            note "\"unexpected application error\" at startup."
+            note ""
+            note "Your options:"
+            note "  1. Install a measured build instead:"
+            note "       $SUPPORT_DIR/install.sh --install-rekordbox --rekordbox-version $(newest_measured_version)"
+            note "  2. Install a file you already have:"
+            note "       $SUPPORT_DIR/install.sh --install-rekordbox --rekordbox-exe /path/to/Install_rekordbox_x64_*.zip"
+            note "  3. Install $version anyway, at your own risk:"
+            note "       $SUPPORT_DIR/install.sh --install-rekordbox --allow-unmeasured"
+            return 1
+            ;;
+    esac
+    return 0
+}
+
 maybe_install_rekordbox() {
     local exe runner
     local installer="" version=""
-    local status installed_version
+    local installed_version listed picked v tries
 
     exe=$(rekordbox_exe_path)
     installed_version=$(installed_rekordbox_version)
@@ -290,7 +341,7 @@ maybe_install_rekordbox() {
             note "Next step: $SUPPORT_DIR/install.sh --install-rekordbox"
             return 0
         fi
-        if ! ask_yes_no "Download and install rekordbox itself now? (~660 MB, no account needed to install)" y; then
+        if ! ask_yes_no "Install rekordbox itself now? (~660 MB) The vendor may no longer serve the measured build, and a file you already have will do." y; then
             note "skipped; run '$SUPPORT_DIR/install.sh --install-rekordbox' when ready"
             return 0
         fi
@@ -307,11 +358,22 @@ maybe_install_rekordbox() {
         if [[ ! -f $REKORDBOX_EXE ]]; then
             die "--rekordbox-exe does not exist: $REKORDBOX_EXE"
         fi
-        version=$(rekordbox_installer_version_of "$REKORDBOX_EXE")
+        version=$(installer_file_version "$REKORDBOX_EXE")
         if [[ -z $version ]]; then
-            die "cannot read a version from the filename: $(basename "$REKORDBOX_EXE")"
+            die "cannot identify a rekordbox version in $(basename "$REKORDBOX_EXE").
+       A zip with a pinned SHA256 is identified by its hash; otherwise the filename
+       must contain the version, e.g. Install_rekordbox_x64_7_2_18.zip. Renaming a
+       mirror's copy to that pattern is enough."
         fi
         if [[ $REKORDBOX_EXE == *.zip ]]; then
+            listed=$(rekordbox_known_sha256 "$version" || true)
+            if [[ -n $listed && $(file_sha256 "$REKORDBOX_EXE") != "$listed" ]]; then
+                warn "the zip's SHA256 does not match the pinned value for $version"
+                note "Installing it anyway because you named it explicitly. If you did"
+                note "not expect that, stop and check where the file came from."
+            elif [[ -z $listed ]]; then
+                warn "no pinned SHA256 for rekordbox $version; the zip cannot be verified"
+            fi
             if ((DRY_RUN)); then
                 printf '%s+%s unzip -o %q %q\n' "$C_DIM" "$C_RESET" "$REKORDBOX_EXE" '*.exe'
                 installer="${REKORDBOX_EXE%.zip}.exe"
@@ -345,57 +407,79 @@ maybe_install_rekordbox() {
                 warn "cannot read the measured-version list; no default build to pick"
                 note "Name one explicitly, or pass an installer you already have:"
                 note "  $SUPPORT_DIR/install.sh --install-rekordbox --rekordbox-version 7.2.18"
-                note "  $SUPPORT_DIR/install.sh --install-rekordbox --rekordbox-exe /path/to/Install_rekordbox_x64_*.exe"
+                note "  $SUPPORT_DIR/install.sh --install-rekordbox --rekordbox-exe /path/to/Install_rekordbox_x64_*.zip"
             fi
             return 0
         fi
         info "Upstream has measured: $(measured_rekordbox_summary)"
         info "Newest measured build:  $version"
+
+        # The vendor removes old builds without warning. With explicit consent,
+        # fall back to whatever it currently lists rather than dead-ending.
+        if ((ALLOW_UNMEASURED)) && [[ -z $(rekordbox_release_url "$version") ]]; then
+            listed=$(newest_listed_version)
+            if [[ -n $listed && $listed != "$version" ]]; then
+                warn "rekordbox $version is no longer downloadable from the vendor"
+                note "using the newest build the archive lists, $listed (--allow-unmeasured)"
+                version=$listed
+            fi
+        fi
     fi
 
     # ------------------------------------------------------ measured or not
-    status=$(rekordbox_measured_status_with_fetch "$version")
-    case $status in
-        measured)
-            info "rekordbox $version is measured upstream; installing it"
-            ;;
-        unknown)
-            warn "cannot read the measured-version list; proceeding with $version"
-            note "Check the result afterwards: $SUPPORT_DIR/install.sh --verify"
-            ;;
-        unmeasured)
-            if ((ALLOW_UNMEASURED)); then
-                warn "rekordbox $version has NOT been measured upstream (--allow-unmeasured)"
-                note "An unmeasured release on this Wine stack produced"
-                note "\"unexpected application error\" at startup."
-            else
-                hdr "rekordbox $version is not a measured version"
-                note "Upstream has measured: $(measured_rekordbox_summary)"
-                note "An unmeasured release on this Wine stack produced"
-                note "\"unexpected application error\" at startup."
-                note ""
-                note "Your options:"
-                note "  1. Install a measured build instead:"
-                note "       $SUPPORT_DIR/install.sh --install-rekordbox --rekordbox-version $(newest_measured_version)"
-                note "  2. Install a file you already have:"
-                note "       $SUPPORT_DIR/install.sh --install-rekordbox --rekordbox-exe /path/to/Install_rekordbox_x64_*.exe"
-                note "  3. Install $version anyway, at your own risk:"
-                note "       $SUPPORT_DIR/install.sh --install-rekordbox --allow-unmeasured"
-                die "refusing to install unmeasured rekordbox $version (use --allow-unmeasured to override)"
-            fi
-            ;;
-    esac
+    rekordbox_policy_check "$version" || return 1
 
     # ------------------------------------------------------ get the installer
     if [[ -z $installer ]]; then
         hdr "Getting rekordbox $version"
         if ! prepare_rekordbox_installer "$version"; then
-            die "no installer for rekordbox $version is available.
-       The vendor lists previous builds at $RBR_FAQ_URL#faq-q700017.
-       If $version is older than that archive, supply the file yourself:
-         $SUPPORT_DIR/install.sh --install-rekordbox --rekordbox-exe /path/to/Install_rekordbox_x64_*.exe"
+            # With explicit consent and no named version, try the vendor's
+            # current build after the dead URL has been evicted from the cache.
+            if ((ALLOW_UNMEASURED)) && [[ -z $REKORDBOX_VERSION ]]; then
+                listed=$(newest_listed_version)
+                if [[ -n $listed && $listed != "$version" ]]; then
+                    note "falling back to $listed (--allow-unmeasured)"
+                    version=$listed
+                    rekordbox_policy_check "$version" || return 1
+                    if prepare_rekordbox_installer "$version"; then
+                        installer=$REKORDBOX_INSTALLER_PATH
+                    fi
+                fi
+            fi
+        else
+            installer=$REKORDBOX_INSTALLER_PATH
         fi
-        installer=$REKORDBOX_INSTALLER_PATH
+
+        if [[ -z $installer ]]; then
+            rekordbox_supply_own_hint "$version"
+            if ((NON_INTERACTIVE)) || [[ ! -t 0 ]]; then
+                return 1
+            fi
+            if ! ask_yes_no "Choose the installer file now?" y; then
+                return 1
+            fi
+            tries=0
+            while ((tries < 3)); do
+                picked=$(pick_installer_file) || picked=""
+                if [[ -z $picked ]]; then
+                    note "no file chosen"
+                    return 1
+                fi
+                if v=$(stage_installer_file "$picked" "$version"); then
+                    installer=$(stage_installer_exe "$picked") \
+                        || { warn "could not unpack $(basename "$picked")"; return 1; }
+                    version=$v
+                    break
+                fi
+                tries=$((tries + 1))
+                warn "that file was not usable; choose another"
+            done
+            if [[ -z $installer ]]; then
+                return 1
+            fi
+            # A different file can be a different version.
+            rekordbox_policy_check "$version" || return 1
+        fi
         [[ -n $installer ]] || die "internal: no installer path after preparation"
     fi
 
@@ -592,7 +676,12 @@ main() {
     install_icon
     install_desktop_entry
     install_desktop_shortcut
-    maybe_install_rekordbox
+    if ! maybe_install_rekordbox; then
+        if ((REKORDBOX_EXPLICIT)); then
+            exit 1
+        fi
+        warn "skipping rekordbox itself; rekordbox-wine and the launcher are installed"
+    fi
 
     if ((DRY_RUN)); then
         hdr "Dry run complete"

@@ -103,6 +103,99 @@ expect_eq "the commented-out 7.0.6 block is ignored" "" "$(rekordbox_release_url
 expect_eq "Mac packages are not offered" "0" \
     "$(rekordbox_release_index | grep -c 'pkg_' || true)"
 
+# The archive is rolling: one day it carries the build we want, the next it
+# carries only its successor. This fixture is the state we found in Dec 2026.
+cat >"$TMP/faq-current.html" <<'HTML'
+<p><strong>ver. 7.2.20</strong></p>
+<ul>
+<li><a href="https://cdn.rekordbox.com/files/20261119142457/Install_rekordbox_x64_7_2_20.zip">Windows(64bit)</a></li>
+</ul>
+HTML
+saved_faq=$RBR_REKORDBOX_FAQ_HTML
+RBR_REKORDBOX_FAQ_HTML="$TMP/faq-current.html"
+expect_eq "the rolling archive currently lists only 7.2.20" "7.2.20" \
+    "$(newest_listed_version)"
+expect_eq "a build the archive dropped has no URL" "" \
+    "$(rekordbox_release_url 7.2.18)"
+expect_eq "the build the archive still carries resolves" \
+    "https://cdn.rekordbox.com/files/20261119142457/Install_rekordbox_x64_7_2_20.zip" \
+    "$(rekordbox_release_url 7.2.20)"
+RBR_REKORDBOX_FAQ_HTML=$saved_faq
+
+# ----------------------------------------------------- identity and guidance
+expect_eq "a pinned zip is identified by its hash, not its name" "7.2.18" \
+    "$(rekordbox_version_for_sha256 b89e36879dcb1dfb34fd245f55a20f993f72d6aed31a21f841a29e125e69a1a3)"
+if rekordbox_version_for_sha256 deadbeef >/dev/null; then
+    t_fail "an unknown hash must not be identified as a version"
+else
+    t_ok "an unknown hash is not identified"
+fi
+
+hint=$(rekordbox_supply_own_hint 7.2.18 2>&1)
+for want in "Install_rekordbox_x64_7_2_18.zip" \
+    "b89e36879dcb1dfb34fd245f55a20f993f72d6aed31a21f841a29e125e69a1a3" \
+    "--rekordbox-exe"; do
+    if [[ $hint == *"$want"* ]]; then
+        t_ok "the supply-it-yourself hint mentions ${want%% *}"
+    else
+        t_fail "the supply-it-yourself hint omits $want"
+    fi
+done
+
+# A missing archive entry is a clean failure, not a guessed CDN path.
+RBR_REKORDBOX_FAQ_HTML="$TMP/faq-current.html"
+DRY_RUN=0
+rc=0
+prepare_rekordbox_installer 7.2.18 >"$TMP/prep-missing.out" 2>&1 || rc=$?
+expect_eq "a dropped measured build fails cleanly" 1 "$rc"
+if grep -qF 'do not list rekordbox 7.2.18' "$TMP/prep-missing.out" \
+    && grep -qF 'archive currently lists: 7.2.20' "$TMP/prep-missing.out"; then
+    t_ok "the failure names the current archive contents"
+else
+    t_fail "the failure did not name the current archive contents"
+fi
+DRY_RUN=1
+RBR_REKORDBOX_FAQ_HTML=$saved_faq
+
+# A 403 on a URL that the page still advertised means the build was deleted.
+mkdir -p "$TMP/bin403"
+cat >"$TMP/bin403/curl" <<'FAKE'
+#!/usr/bin/env bash
+printf '403'
+exit 22
+FAKE
+chmod 755 "$TMP/bin403/curl"
+mkdir -p "$(dirname "$(rekordbox_faq_cache)")"
+printf 'stale page\n' >"$(rekordbox_faq_cache)"
+DRY_RUN=0
+saved_path=$PATH
+PATH="$TMP/bin403:$PATH"
+rc=0
+prepare_rekordbox_installer 7.2.18 >"$TMP/prep-403.out" 2>&1 || rc=$?
+PATH=$saved_path
+DRY_RUN=1
+expect_eq "an HTTP 403 is reported as a removed build" 1 "$rc"
+if grep -qF 'no longer serves rekordbox 7.2.18 (HTTP 403)' "$TMP/prep-403.out"; then
+    t_ok "the 403 message names the removed build"
+else
+    t_fail "the 403 message did not name the removed build"
+fi
+if [[ -e $(rekordbox_faq_cache) ]]; then
+    t_fail "a page that produced a 403 should be evicted from the cache"
+else
+    t_ok "the stale FAQ page was evicted"
+fi
+# The 403 path legitimately probed the download page; start the dry-run
+# network assertion from a clean slate.
+rm -f "$CURL_CALLED"
+
+# A mirror's differently-named zip is only used when its hash matches.
+mkdir -p "$HOME/Downloads"
+printf 'not the vendor zip\n' >"$HOME/Downloads/rekordbox-7.2.18.zip"
+expect_eq "a zip with the wrong hash is not auto-used" "" \
+    "$(find_verified_installer 7.2.18)"
+rm -f "$HOME/Downloads/rekordbox-7.2.18.zip"
+
 # ---------------------------------------------------------------- integrity
 expect_eq "7.2.17's pinned hash comes from upstream's recipe" \
     "518fb7d11d0484715420f410d29eb7b406d7c18cfee7bf68fb613321c8b8b181" \
@@ -169,6 +262,45 @@ fi
 mkdir -p "$XDG_DATA_HOME/rekordbox-wine/prefix/drive_c/Program Files/rekordbox/rekordbox 7.2.18"
 : >"$XDG_DATA_HOME/rekordbox-wine/prefix/drive_c/Program Files/rekordbox/rekordbox 7.2.18/rekordbox.exe"
 expect_eq "the installed build is read from the prefix" "7.2.18" "$(installed_rekordbox_version)"
+
+# ----------------------------------------------------- supplying the file
+# A file the user supplies is identified by hash first, name second.
+expect_eq "a vendor-style filename gives up its version" "7.2.16" \
+    "$(installer_file_version "$TMP/Install_rekordbox_x64_7_2_16.zip")"
+
+mirror="$TMP/rekordbox-7.2.18.0311.zip"
+printf 'not a real zip\n' >"$mirror"
+expect_eq "a mirror filename alone proves nothing" "" \
+    "$(installer_file_version "$mirror")"
+
+# The Uptodown case: the name is foreign, the bytes are the measured build.
+declare -f file_sha256 >"$TMP/file_sha256.fn"
+file_sha256() {
+    printf '%s\n' b89e36879dcb1dfb34fd245f55a20f993f72d6aed31a21f841a29e125e69a1a3
+}
+expect_eq "a pinned hash identifies a foreign filename" "7.2.18" \
+    "$(installer_file_version "$mirror")"
+expect_eq "a verified file is accepted by the picker" "7.2.18" \
+    "$(stage_installer_file "$mirror" "" 2>/dev/null)"
+# shellcheck source=/dev/null
+source "$TMP/file_sha256.fn"
+
+# Same name, wrong bytes: the picker refuses rather than trusting the name.
+printf 'tampered\n' >"$TMP/Install_rekordbox_x64_7_2_18.zip"
+rc=0
+stage_installer_file "$TMP/Install_rekordbox_x64_7_2_18.zip" "" \
+    >"$TMP/stage-bad.out" 2>&1 || rc=$?
+expect_eq "the picker refuses a zip that does not match its pin" 1 "$rc"
+if grep -qF 'does not match the pinned value' "$TMP/stage-bad.out"; then
+    t_ok "the refusal names the pin mismatch"
+else
+    t_fail "the refusal did not explain the pin mismatch"
+fi
+
+# A .exe cannot be pin-checked, so it is accepted by name and no more.
+: >"$TMP/Install_rekordbox_x64_7_2_18.exe"
+expect_eq "an .exe is identified by its filename" "7.2.18" \
+    "$(stage_installer_file "$TMP/Install_rekordbox_x64_7_2_18.exe" "" 2>/dev/null)"
 
 if ((failures > 0)); then
     printf '\n%d version check(s) failed\n' "$failures" >&2

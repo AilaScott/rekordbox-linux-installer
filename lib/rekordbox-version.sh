@@ -5,15 +5,22 @@
 # Two vendor facts shape this file:
 #
 #   1. The download page lists exactly one installer, the current release.
-#   2. The ver. 7 FAQ (faq-q700017) keeps a short archive of previous builds.
-#      The URLs live in the page's HTML and carry an opaque timestamp
-#      directory, so the page is the index: never construct a CDN path.
+#   2. The ver. 7 FAQ (faq-q700017) keeps a *rolling* archive. At most it
+#      carries the previous release; older builds are removed outright and
+#      their CDN URLs start returning 403. The URLs live in the page's HTML and
+#      carry an opaque timestamp directory, so the page is the index: never
+#      construct a CDN path.
 #
 # Upstream's fetcher only reads the download page, so an older build looks
 # unavailable to it. This library reads both pages and can therefore download
-# a measured build (7.2.17, 7.2.18) that the fetcher would not offer, which is
-# the whole point: 7.2.19 is unmeasured and crashed at startup on this Wine
-# stack, and the fix is to install a measured version instead.
+# a build the fetcher would not offer. That matters because 7.2.19 (and any
+# newer unmeasured release) may crash at startup on this Wine stack, and the
+# fix is to install a measured version instead.
+#
+# A measured build can disappear from the vendor's archive at any time. That is
+# expected, not an error: the caller falls back to a local, hash-verified file
+# and, if none exists, tells the user to supply one. See
+# rekordbox_supply_own_hint.
 #
 # Installing is still `$runner --install <exe>`: upstream owns the install.
 
@@ -180,6 +187,19 @@ rekordbox_release_url() {
     rekordbox_release_index | awk -v v="$want" '$1 == v { print $2; exit }'
 }
 
+# Highest version the vendor currently lists, archive plus download page.
+# Empty when nothing could be read (offline, dry run without a cache).
+newest_listed_version() {
+    rekordbox_release_index | awk '{ print $1 }' | sort -V | tail -1
+}
+
+# A cached FAQ page can outlive the links it mentions. Calling this after a
+# 403/404 forces the next lookup to re-read the page instead of retrying a URL
+# the vendor has already removed.
+rekordbox_faq_invalidate() {
+    rm -f "$(rekordbox_faq_cache)"
+}
+
 # --------------------------------------------------------------- integrity
 # SHA256 of the zip we expect for a version, when we have measured it.
 #
@@ -197,6 +217,30 @@ rekordbox_known_sha256() {
         7.2.18) printf '%s\n' b89e36879dcb1dfb34fd245f55a20f993f72d6aed31a21f841a29e125e69a1a3 ;;
         *) return 1 ;;
     esac
+}
+
+# Every version this file has a hash for. Keep in step with the case above.
+rekordbox_pinned_versions() {
+    printf '%s\n' 7.2.17 7.2.18
+}
+
+file_sha256() {
+    sha256sum "$1" 2>/dev/null | cut -d' ' -f1
+}
+
+# Maps a zip's SHA256 back to the version it was measured as. This is how a
+# mirror's copy is identified: the filename is untrusted metadata, the hash is
+# the identity. Prints nothing and returns 1 for an unknown hash.
+rekordbox_version_for_sha256() {
+    local sha=$1 v
+    [[ -n $sha ]] || return 1
+    for v in $(rekordbox_pinned_versions); do
+        if [[ $(rekordbox_known_sha256 "$v") == "$sha" ]]; then
+            printf '%s\n' "$v"
+            return 0
+        fi
+    done
+    return 1
 }
 
 # -------------------------------------------------------------- installers
@@ -255,6 +299,37 @@ cached_installer_versions() {
     return 0
 }
 
+# Downloads folders are scanned for *hash-verified* zips only. A bare .exe is
+# not auto-selected from there: its name proves nothing and its hash is not
+# pinned, so it stays behind an explicit --rekordbox-exe.
+rekordbox_download_dirs() {
+    local d
+    for d in "${XDG_DOWNLOAD_DIR:-}" "$HOME/Downloads"; do
+        [[ -n $d && -d $d ]] && printf '%s\n' "$d"
+    done
+    return 0
+}
+
+# Prints the path of a zip whose SHA256 identifies it as <version>.
+find_verified_installer() {
+    local want=$1 d f v
+    while IFS= read -r d; do
+        for f in "$d"/*.zip; do
+            [[ -f $f ]] || continue
+            case $(basename "$f") in
+                *"$want"* | *"${want//./_}"*) ;;
+                *) continue ;;
+            esac
+            v=$(rekordbox_version_for_sha256 "$(file_sha256 "$f")") || continue
+            if [[ $v == "$want" ]]; then
+                printf '%s\n' "$f"
+                return 0
+            fi
+        done
+    done < <({ rekordbox_installer_dirs; rekordbox_download_dirs; } | awk '!seen[$0]++')
+    return 0
+}
+
 # Extracts the payload .exe from a vendor zip. Prints its path.
 unpack_rekordbox_zip() {
     local zip=$1 dest inner
@@ -276,32 +351,59 @@ unpack_rekordbox_zip() {
 # it prints the commands it would run and records the path it would produce.
 prepare_rekordbox_installer() {
     local version=$1 under=${1//./_} cache zip exe url expected actual local_hit
+    local code_file code listed
     cache="${XDG_CACHE_HOME:-$HOME/.cache}/rekordbox-wine"
     zip="$cache/Install_rekordbox_x64_$under.zip"
     exe="$cache/Install_rekordbox_x64_$under.exe"
     REKORDBOX_INSTALLER_PATH=""
 
     # ---------------------------------------------------------- already here
-    if local_hit=$(find_cached_installer "$version"); then
+    local_hit=$(find_cached_installer "$version")
+    if [[ -n $local_hit ]]; then
         case $local_hit in
             *.exe)
                 REKORDBOX_INSTALLER_PATH=$local_hit
                 return 0
                 ;;
             *.zip)
-                note "unpacking $(basename "$local_hit")" >&2
-                if ((DRY_RUN)); then
-                    printf '%s+%s unzip -o %q %q\n' "$C_DIM" "$C_RESET" "$local_hit" '*.exe'
-                    REKORDBOX_INSTALLER_PATH="$(dirname "$local_hit")/Install_rekordbox_x64_$under.exe"
-                    return 0
+                expected=$(rekordbox_known_sha256 "$version" || true)
+                actual=$(file_sha256 "$local_hit")
+                if [[ -n $expected && $actual != "$expected" ]]; then
+                    warn "$(basename "$local_hit") does not match the pinned SHA256 for $version; ignoring it" >&2
+                    local_hit=""
                 fi
-                if exe=$(unpack_rekordbox_zip "$local_hit"); then
-                    REKORDBOX_INSTALLER_PATH=$exe
-                    return 0
-                fi
-                warn "$(basename "$local_hit") could not be unpacked; downloading again" >&2
                 ;;
         esac
+        if [[ -n $local_hit && $local_hit == *.zip ]]; then
+            note "unpacking $(basename "$local_hit")" >&2
+            if ((DRY_RUN)); then
+                printf '%s+%s unzip -o %q %q\n' "$C_DIM" "$C_RESET" "$local_hit" '*.exe'
+                REKORDBOX_INSTALLER_PATH="$(dirname "$local_hit")/Install_rekordbox_x64_$under.exe"
+                return 0
+            fi
+            if exe=$(unpack_rekordbox_zip "$local_hit"); then
+                REKORDBOX_INSTALLER_PATH=$exe
+                return 0
+            fi
+            warn "$(basename "$local_hit") could not be unpacked; downloading again" >&2
+        fi
+    fi
+
+    # ------------------------------------------------- a verified local zip
+    # A mirror may name the file anything; the SHA256 is what identifies it.
+    local_hit=$(find_verified_installer "$version")
+    if [[ -n $local_hit ]]; then
+        note "using hash-verified $(basename "$local_hit")" >&2
+        if ((DRY_RUN)); then
+            printf '%s+%s unzip -o %q %q\n' "$C_DIM" "$C_RESET" "$local_hit" '*.exe'
+            REKORDBOX_INSTALLER_PATH="$(dirname "$local_hit")/Install_rekordbox_x64_$under.exe"
+            return 0
+        fi
+        if exe=$(unpack_rekordbox_zip "$local_hit"); then
+            REKORDBOX_INSTALLER_PATH=$exe
+            return 0
+        fi
+        warn "$(basename "$local_hit") could not be unpacked; downloading again" >&2
     fi
 
     # ------------------------------------------------------------- the URL
@@ -323,7 +425,12 @@ prepare_rekordbox_installer() {
 
     if [[ -z $url ]]; then
         note "the vendor's ver. 7 FAQ and download page do not list rekordbox $version" >&2
-        note "the FAQ archive is at $RBR_FAQ_URL#faq-q700017" >&2
+        listed=$(newest_listed_version)
+        if [[ -n $listed ]]; then
+            note "the archive currently lists: $listed" >&2
+        else
+            note "the FAQ archive is at $RBR_FAQ_URL#faq-q700017" >&2
+        fi
         return 1
     fi
 
@@ -332,17 +439,38 @@ prepare_rekordbox_installer() {
 
     # A previous download that still matches its pin needs no second fetch.
     if [[ -f $zip && -n $expected ]] \
-        && [[ $(sha256sum "$zip" | cut -d' ' -f1) == "$expected" ]]; then
+        && [[ $(file_sha256 "$zip") == "$expected" ]]; then
         pass "already downloaded: $zip" >&2
     else
         hdr "Downloading rekordbox $version"
         info "Source: $url" >&2
         info "Size:   about 660 MB. This is the slow part; it resumes if interrupted." >&2
-        run curl -fL --retry 3 --retry-delay 2 --progress-bar -C - -o "$zip" "$url" >&2 \
-            || { rm -f "$zip"; return 1; }
+        code_file="$cache/.http-code.$$"
+        if ! run curl -fL --retry 3 --retry-delay 2 --progress-bar -C - \
+            -w '%{http_code}' -o "$zip" "$url" >"$code_file"; then
+            code=$(cat "$code_file" 2>/dev/null || true)
+            rm -f "$zip" "$code_file"
+            case $code in
+                403 | 404)
+                    rekordbox_faq_invalidate
+                    note "the vendor no longer serves rekordbox $version (HTTP $code)" >&2
+                    listed=$(newest_listed_version)
+                    [[ -n $listed ]] && note "the archive currently lists: $listed" >&2
+                    ;;
+                000 | "")
+                    note "could not reach the vendor archive for rekordbox $version" >&2
+                    note "check the network, or supply the installer yourself" >&2
+                    ;;
+                *)
+                    note "downloading rekordbox $version failed (HTTP $code)" >&2
+                    ;;
+            esac
+            return 1
+        fi
+        rm -f "$code_file"
     fi
 
-    actual=$(sha256sum "$zip" | cut -d' ' -f1)
+    actual=$(file_sha256 "$zip")
     if [[ -n $expected && $actual != "$expected" ]]; then
         rm -f "$zip"
         die "rekordbox $version downloaded with the wrong SHA256
@@ -364,6 +492,112 @@ prepare_rekordbox_installer() {
     fi
     REKORDBOX_INSTALLER_PATH=$exe
     return 0
+}
+
+# Printed whenever the vendor stops serving the requested measured build.
+# Deliberately concrete: users otherwise assume the project is broken.
+rekordbox_supply_own_hint() {
+    local version=$1 under=${1//./_} expected cache cmd
+    expected=$(rekordbox_known_sha256 "$version" || true)
+    cache="${XDG_CACHE_HOME:-$HOME/.cache}/rekordbox-wine"
+    cmd="${SUPPORT_DIR:-.}/install.sh"
+    note "Supply rekordbox $version yourself (this project does not redistribute it):"
+    note "  expected file: Install_rekordbox_x64_$under.zip"
+    if [[ -n $expected ]]; then
+        note "  SHA256:        $expected"
+    else
+        note "  SHA256:        no pin recorded; the received hash will be printed"
+    fi
+    note "  place it in:   $cache/"
+    note "  or point at it: $cmd --install-rekordbox --rekordbox-exe /path/to/file.zip"
+    note "  verify it:     sha256sum /path/to/file.zip"
+    note "A zip is identified by its SHA256, so the filename does not have to match."
+}
+
+# Version of a local installer: the SHA256 when it is a zip we have a pin for,
+# otherwise whatever the filename says. This is what lets a mirror's
+# differently-named copy be recognised.
+installer_file_version() {
+    local file=$1 v
+    if [[ $file == *.zip ]]; then
+        v=$(rekordbox_version_for_sha256 "$(file_sha256 "$file")") \
+            && { printf '%s\n' "$v"; return 0; }
+    fi
+    v=$(rekordbox_installer_version_of "$file")
+    [[ -n $v ]] && printf '%s\n' "$v"
+}
+
+# Opens a graphical file picker when one exists, otherwise asks for a path.
+# Called only from an interactive run: --non-interactive never gets here.
+pick_installer_file() {
+    if [[ -n ${DISPLAY:-}${WAYLAND_DISPLAY:-} ]]; then
+        if command -v zenity >/dev/null 2>&1; then
+            zenity --file-selection --title="Select the rekordbox installer" \
+                --filename="$HOME/Downloads/" \
+                --file-filter="rekordbox installer (zip or exe) | *.zip *.exe" 2>/dev/null
+            return
+        fi
+        if command -v kdialog >/dev/null 2>&1; then
+            kdialog --getopenfilename "$HOME/Downloads" '*.zip *.exe|rekordbox installer' 2>/dev/null
+            return
+        fi
+        if command -v yad >/dev/null 2>&1; then
+            yad --file --title="Select the rekordbox installer" \
+                --filename="$HOME/Downloads/" --file-filter='*.zip *.exe' 2>/dev/null
+            return
+        fi
+    fi
+    ask_value "Path to the rekordbox installer (.zip or .exe)" ""
+}
+
+# Validates a chosen file and prints the version it really is. A zip must match
+# its pin: a mirror copy is fine, a tampered copy is not.
+stage_installer_file() {
+    local file=$1 requested=$2 v actual expected
+    [[ -f $file ]] || { warn "not a file: $file"; return 1; }
+    case $file in
+        *.zip | *.exe) ;;
+        *) warn "expected a .zip or .exe, got $(basename "$file")"; return 1 ;;
+    esac
+
+    v=$(installer_file_version "$file")
+    if [[ -z $v ]]; then
+        warn "cannot identify a rekordbox version in $(basename "$file")"
+        note "A zip with a pinned SHA256 is identified by its hash; otherwise the"
+        note "filename must contain the version, e.g. Install_rekordbox_x64_7_2_18.zip."
+        note "Renaming a mirror's copy to that pattern is enough."
+        return 1
+    fi
+
+    if [[ $file == *.zip ]]; then
+        actual=$(file_sha256 "$file")
+        expected=$(rekordbox_known_sha256 "$v" || true)
+        if [[ -n $expected && $actual != "$expected" ]]; then
+            warn "SHA256 does not match the pinned value for rekordbox $v; refusing it"
+            note "  expected $expected"
+            note "  got      $actual"
+            return 1
+        fi
+        if [[ -z $expected ]]; then
+            warn "no pinned SHA256 for rekordbox $v, so this zip cannot be verified"
+        fi
+    fi
+
+    if [[ -n $requested && $v != "$requested" ]]; then
+        ask_yes_no "The file is rekordbox $v, not $requested. Use it anyway?" n \
+            || return 1
+    fi
+    printf '%s\n' "$v"
+}
+
+# Prints the .exe path for a validated file (unpacking a zip if needed).
+stage_installer_exe() {
+    local file=$1
+    if [[ $file == *.zip ]]; then
+        unpack_rekordbox_zip "$file"
+    else
+        printf '%s\n' "$file"
+    fi
 }
 
 # ---------------------------------------------------------------- installed

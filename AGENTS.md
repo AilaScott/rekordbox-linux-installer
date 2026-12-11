@@ -500,10 +500,12 @@ After any backend completes, run:
 Two vendor facts drive this library:
 
 1. The download page lists exactly **one** installer, the current release.
-2. The ver. 7 FAQ keeps an archive of previous builds:
-   `https://rekordbox.com/en/support/faq/v7/#faq-q700017` (7.2.18 and 7.2.17 at
-   the time of writing). The URLs carry opaque timestamp directories, so the
-   page is the index; never construct a CDN path.
+2. The ver. 7 FAQ keeps a **rolling** archive:
+   `https://rekordbox.com/en/support/faq/v7/#faq-q700017`. It carries at most the
+   previous release; older builds are deleted and their CDN URLs return HTTP 403.
+   At the time of writing it lists **7.2.20 only** — 7.2.17 and 7.2.18 are gone.
+   Never assume a measured build is downloadable. The URLs carry opaque timestamp
+   directories, so the page is the index; never construct a CDN path.
 
 Upstream's `fetch-rekordbox.sh` only reads the download page, so this library
 reads both. It answers three questions and nothing else:
@@ -515,37 +517,66 @@ reads both. It answers three questions and nothing else:
   network gap must not silently decide what a user may run.
 - **Where is the file?** `rekordbox_release_url` resolves a version from the FAQ
   index, falling back to the download page for the current release.
-  `prepare_rekordbox_installer` then prefers a local `.exe`, a local `.zip`, or a
-  download into `~/.cache/rekordbox-wine`, verifies the pinned SHA256 when one
-  exists, and unpacks the `.exe` (the launcher's `--install` takes an `.exe`, not
-  the vendor's zip). It records the result in `REKORDBOX_INSTALLER_PATH` rather
-  than stdout, so the download banner and hash report can own the terminal.
+  `prepare_rekordbox_installer` prefers a local `.exe`, then a hash-verified
+  local `.zip` (including `~/Downloads`; identity is the SHA256, not the
+  filename), then a download into `~/.cache/rekordbox-wine`. It distinguishes
+  "not listed" from "listed but HTTP 403/404" (which evicts the cached FAQ page,
+  because a stale page keeps advertising dead links), verifies the pinned SHA256
+  when one exists, and unpacks the `.exe` (the launcher's `--install` takes an
+  `.exe`, not the vendor's zip). It records the result in
+  `REKORDBOX_INSTALLER_PATH` rather than stdout, so the download banner and hash
+  report can own the terminal.
 - **Where does Docker see it?** `container_installer_path` maps a host path under
   `~/.cache/rekordbox-wine` to `/home/dj/.cache/rekordbox-wine/...`, because
   lewinfox's `run.sh` bind-mounts that directory. Anything else is copied into
   the cache first.
 
+**When the vendor drops the build**, `rekordbox_supply_own_hint` prints the exact
+filename, pinned SHA256, cache path, and `--rekordbox-exe` command.
+`pick_installer_file` opens a file picker (`zenity` → `kdialog` → `yad`, else a
+terminal path prompt), `stage_installer_file` validates the choice (a zip must
+match its pin; a mismatch is refused, not merely warned about), and
+`stage_installer_exe` unpacks it. All three live in the library so
+`tests/version.sh` can exercise them offline. In an interactive run
+`install.sh` gives the user up to three picks and re-checks the version policy
+afterwards. `--non-interactive` never opens a dialog: it prints the hint and
+fails. A failure during the *offer* at the end of a normal install skips
+rekordbox rather than failing the whole run; `--install-rekordbox`,
+`--rekordbox-version` and `--rekordbox-exe` set `REKORDBOX_EXPLICIT`, which makes
+the same failure exit non-zero.
+
 **Version policy (flag-only consent):**
 
 | Invocation | Result |
 |---|---|
-| no version flag | newest measured build (7.2.18), downloaded if absent |
-| `--rekordbox-version X` | that build: local file first, else the FAQ archive |
-| `--rekordbox-exe PATH` | that file (`.exe` or `.zip`), no download |
+| no version flag | newest measured build (7.2.18): local file, archive, then picker / supply-own |
+| `--rekordbox-version X` | that build: local file first, else the rolling archive |
+| `--rekordbox-exe PATH` | that file (`.exe` or `.zip`); a zip is identified by SHA256 |
 | unmeasured version | refused unless `--allow-unmeasured` |
+| `--allow-unmeasured`, no version | measured build if downloadable, else the newest build the vendor lists |
 | `--force` | never implies `--allow-unmeasured` |
 
 Pinned hashes live in `rekordbox_known_sha256`: 7.2.17 from upstream's
-`recipes/rb7.recipe`, 7.2.18 measured locally. An unpinned (newly measured)
-version downloads, prints its hash, and is not refused — otherwise every vendor
-release would need a code change before anyone could install it.
+`recipes/rb7.recipe`, 7.2.18 measured locally. `rekordbox_version_for_sha256`
+maps a hash back to its version, which is how a mirror's differently-named zip
+is recognised. An unpinned (newly measured) version downloads, prints its hash,
+and is not refused — otherwise every vendor release would need a code change
+before anyone could install it.
+
+**Third-party mirrors are documentation-only.** `docs/README.md` may name
+Uptodown's versions page as an unofficial source (its 7.2.18 zip matches the
+pin), but the installer never scrapes or auto-downloads from it. Docs must label
+it unofficial, require SHA256 verification, and mention that it lacks 7.2.17.
 
 `templates/rekordbox.wrapper.in` sends a bare `--install` or `--latest` back
 through the installer, so the launcher cannot bypass the gate. An explicit
 `--install <file>` passes straight through.
 
 Tests are offline: `tests/version.sh` sets `RBR_REKORDBOX_FAQ_HTML`,
-`RBR_SUPPORTED_FILES` and poisons `curl`, and needs no package and no network.
+`RBR_SUPPORTED_FILES` and poisons `curl`, and needs no package and no network. It
+covers the rolling-archive state (7.2.20 only), a dropped build failing cleanly,
+HTTP 403 evicting the cached page, hash-based identity, the supply-own hint, and
+the picker's refusal of a zip that does not match its pin.
 
 ### 6.12 Long steps and progress
 
@@ -596,7 +627,11 @@ Work is complete when all of the following hold:
 - [ ] Re-running `install.sh` on an installed system offers verification, not reinstall.
 - [ ] `--uninstall` removes only installer-managed files and prints how to remove the package and library.
 - [ ] The installer never invokes `wine` from `$PATH` (`tests/dry-run.sh` poisons it).
-- [ ] The default rekordbox install target is the newest **measured** build, downloaded from the vendor's ver. 7 FAQ archive when it is not local; `tests/version.sh` proves the index and policy offline.
+- [ ] The default rekordbox install target is the newest **measured** build. It is taken from a local file, a hash-verified zip, or the vendor's rolling archive; when the vendor has dropped it the installer prints the filename and pin and offers a file picker, and `tests/version.sh` proves the index, 403 handling, and policy offline.
+- [ ] A dropped measured build does not fail a normal install: the interactive offer skips rekordbox and verification still runs, while an explicit `--install-rekordbox` exits non-zero with the supply-own hint. `--non-interactive` never opens a picker.
+- [ ] `--allow-unmeasured` with no version falls back to the newest build the vendor lists when the measured build is not downloadable; it still requires the flag.
+- [ ] A zip chosen through `--rekordbox-exe` or the picker is identified by its SHA256, so a mirror's differently-named copy works; a pin mismatch is refused by the picker.
+- [ ] Docs name Uptodown's versions page only as an unofficial mirror, require hash verification, and state that it lacks 7.2.17; the installer never scrapes or auto-downloads from it.
 - [ ] An unmeasured release (e.g. 7.2.19) is refused without `--allow-unmeasured`, and `--force` does not override that (`tests/dry-run.sh`).
 - [ ] Long steps announce their expected duration, tick elapsed time, and honour `--dry-run` with a single `+` line (`run_long`).
 - [ ] README surfaces the controller status precisely (DDJ-400 upstream-measured; FLX4 user-confirmed full pass, upstream-unmeasured; other hardware untested), plus the one-deck USB export result (XDJ-AZ, firmware 1.30; upstream-unmeasured, other hardware untested) and 7.2.19-crashes, and all are printed at install time.
@@ -676,6 +711,6 @@ These were open when the spec was written; they are answered here against the
 - The `.desktop` `Exec` must resolve to the wrapper—never to Wine directly—or the system-Wine isolation guarantee is broken.
 - Desktop integration is managed but reversible: the icon, both entries and the shortcut are recorded so `--uninstall` removes only those. Never clobber a file the user wrote, and never invent `~/Desktop` when the session has none.
 - Every mutating command goes through `run()` or `sudo_run()`; that is what makes `--dry-run` trustworthy. `tests/dry-run.sh` enforces it with poisoned `wine` and `sudo` shims. Long steps go through `run_long()` for the same reason.
-- The default rekordbox target is the newest **measured** build (`lib/rekordbox-version.sh`), never "whatever the vendor publishes". Older measured builds come from the ver. 7 FAQ archive; do not invent CDN paths, and do not pin a hash you have not verified.
+- The default rekordbox target is the newest **measured** build (`lib/rekordbox-version.sh`), never "whatever the vendor publishes". The vendor's ver. 7 FAQ is a rolling archive that can drop a measured build; when it does, offer the picker in an interactive run and the exact filename/pin/`--rekordbox-exe` in a non-interactive one. Do not invent CDN paths, and do not pin a hash you have not verified.
 - Do not add a `wine` invocation, a `99-` udev rule, a `plugdev` group, a hardcoded DDJ-400 PID, or a `.desktop` `Exec` that bypasses the wrapper.
 - USB sticks fail in a way that looks like a bad filesystem but is not: Wine's `mountmgr` cannot read the partition node, so the volume is reported as NTFS with serial `0000-0000`. Check `[ -r /dev/sdXN ]` before blaming FAT32, and never reformat or relabel a user's stick to "fix" it.

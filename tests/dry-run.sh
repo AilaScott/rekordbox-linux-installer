@@ -139,6 +139,16 @@ if [[ $help_out == *XDJ-AZ* && $help_out == *1.30* ]]; then
 else
     fail "--help omits the XDJ-AZ firmware 1.30 export result"
 fi
+if [[ $help_out == *"at most the previous release"* ]]; then
+    ok "--help describes the vendor archive as rolling"
+else
+    fail "--help still implies the vendor archive is permanent"
+fi
+if [[ $help_out == *"keeps 7.2.17 and"* ]]; then
+    fail "--help still claims the archive keeps 7.2.17 and 7.2.18"
+else
+    ok "--help makes no stale archive claim"
+fi
 
 if [[ -e $WINE_CALLED ]]; then
     fail "the installer invoked wine from PATH"

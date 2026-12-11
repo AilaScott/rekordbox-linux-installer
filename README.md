@@ -32,6 +32,13 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 
 or call the wrapper by its full path: `~/.local/bin/rekordbox`.
 
+### rekordbox itself
+
+The package is the Wine runtime, not rekordbox. The installer targets the newest
+measured build, **7.2.18**; the vendor removes old builds from its archive
+without notice, so it may ask you to point at an installer zip you already have.
+See [Installing rekordbox itself](docs/README.md#installing-rekordbox-itself).
+
 ---
 
 ## How it works

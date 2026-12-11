@@ -197,44 +197,84 @@ player, so treat the structural verdict as a smoke test, not a guarantee.
 
 ## Installing rekordbox itself
 
-The package contains rekordbox's Wine runtime, not rekordbox. The installer
-offers to download and install a measured rekordbox build at the end (~660 MB,
-no account needed to install), or you can do it later:
+The package contains rekordbox's Wine runtime, not rekordbox. You need an
+installer file for a Windows build, and this project does not redistribute it.
+
+The installer targets the newest build upstream has measured, currently
+**7.2.18**. It uses a local copy when one is present, then tries the vendor's
+archive. If neither works, it opens a file picker so you can point at a file you
+already have, and prints the exact filename and SHA256 it expects:
 
 ```sh
 rekordbox --install          # same as running the installer with --install-rekordbox
 ```
 
 `--install-rekordbox` makes the installer do it without asking, which is useful
-for unattended runs. Under `--non-interactive` the download is skipped unless
-you pass that flag.
+for unattended runs. Under `--non-interactive` the download and the picker are
+skipped unless you pass one of the flags below.
 
-### Which version gets installed
+### The vendor archive is not permanent
 
-Upstream has measured **7.2.17** and **7.2.18**. The installer installs the
-newest measured build, 7.2.18, even when the vendor publishes something newer.
-That is deliberate: 7.2.19 is unmeasured and crashed at startup on this Wine
-stack, so "newest" is the wrong default here.
-
-Previous builds come from the vendor's own archive, the rekordbox ver. 7 FAQ:
+The ver. 7 FAQ keeps a **rolling** archive:
 
 <https://rekordbox.com/en/support/faq/v7/#faq-q700017>
 
-The installer reads that page for the download URL. It does not guess CDN paths,
-which carry opaque timestamp directories. The zip is checked against a pinned
-SHA256 where one is known (7.2.17 and 7.2.18); for a newly measured release the
-received hash is printed so it can be pinned.
+At most it carries the previous release. Older builds are deleted outright and
+their CDN links return HTTP 403; the installer detects that, discards its cached
+copy of the page, and says so. At the time of writing the archive lists
+**7.2.20 only** — 7.2.17 and 7.2.18 are gone. Treat the measured build as
+something to keep, not something the vendor will always serve.
+
+### Supplying the file yourself
+
+If you still have the zip, check it and pass it directly:
+
+```sh
+sha256sum ~/Downloads/Install_rekordbox_x64_7_2_18.zip
+# 7.2.18  b89e36879dcb1dfb34fd245f55a20f993f72d6aed31a21f841a29e125e69a1a3
+# 7.2.17  518fb7d11d0484715420f410d29eb7b406d7c18cfee7bf68fb613321c8b8b181
+
+./install.sh --install-rekordbox --rekordbox-exe ~/Downloads/Install_rekordbox_x64_7_2_18.zip
+```
+
+A zip is identified by its SHA256, so the filename does not have to match. A zip
+whose hash does not match its pin is refused by the picker, and a `.exe` cannot
+be pin-checked at all — pass one only if you trust where it came from. For a
+build with no pin (an older mirror copy, say), the picker reads the version from
+the filename, so rename the file to `Install_rekordbox_x64_<version>.zip`.
+
+If you no longer have the file, **Uptodown** keeps an archive of older Windows
+builds: <https://rekordbox.en.uptodown.com/windows/versions>. It is an
+**unofficial mirror**, not affiliated with AlphaTheta or this project, and it
+may disappear without notice. Its 7.2.18 zip has the same SHA256 as the pin
+above. Download the **zip**, not any bundled downloader, verify the hash, then
+install it. It lists 7.2.18, 7.2.16 and older — **not 7.2.17**. AlphaTheta's
+licence still governs the software; this project only tells you where a copy is
+and how to check it.
+
+### Which version gets installed
+
+| Invocation | Result |
+|---|---|
+| no version flag | newest measured build (7.2.18): local copy, vendor archive, then picker |
+| `--rekordbox-version X` | that build: local copy first, then the vendor archive |
+| `--rekordbox-exe PATH` | that exact file, no download |
+| unmeasured version | refused unless `--allow-unmeasured` |
+| `--allow-unmeasured` with no version | measured build if available; otherwise the newest build the vendor lists |
+
+That last row is the deliberate escape hatch: 7.2.19 crashed at startup on this
+Wine stack, so it is not the default. It does not mean 7.2.20 is safe — upstream
+has not measured it either, and nobody here has tested it.
 
 ```sh
 ./install.sh --install-rekordbox                          # newest measured (7.2.18)
-./install.sh --install-rekordbox --rekordbox-version 7.2.17
+./install.sh --install-rekordbox --rekordbox-version 7.2.18   # this exact build
 ./install.sh --install-rekordbox --rekordbox-exe ~/Downloads/Install_rekordbox_x64_7_2_18.zip
-./install.sh --install-rekordbox --allow-unmeasured       # current release, at your risk
+./install.sh --install-rekordbox --allow-unmeasured       # newest listed, at your risk
 ```
 
-`--rekordbox-exe` takes a `.exe` or the vendor `.zip` and skips both the version
-choice and the download. `--force` is about unsupported hosts; it does **not**
-bypass the measured-version check.
+Naming `--rekordbox-version 7.2.17` still works, but only with a local copy: the
+vendor no longer serves it and Uptodown does not list it.
 
 Switching to a different build is not an in-place downgrade: rekordbox installs
 itself into `Program Files/rekordbox/<version>`, and the launcher picks the
@@ -243,7 +283,7 @@ highest directory. Move the current one aside first, then install the older one:
 ```sh
 mv "…/prefix/drive_c/Program Files/rekordbox/rekordbox 7.2.19" \
    "…/prefix/drive_c/Program Files/rekordbox/rekordbox 7.2.19-old"
-./install.sh --install-rekordbox --rekordbox-version 7.2.18
+./install.sh --install-rekordbox --rekordbox-exe ~/Downloads/Install_rekordbox_x64_7_2_18.zip
 ```
 
 ## Everyday commands
@@ -415,6 +455,21 @@ Rules of thumb on a normal laptop:
 A step that prints nothing for more than five minutes is worth a look at the log.
 Ctrl-C stops it; rerunning cleans the checkout and starts that step again.
 `RBR_HEARTBEAT_SECONDS=10 ./install.sh` makes the progress line tick more often.
+
+**The installer cannot find or download rekordbox 7.2.18.**
+The vendor rotates its archive and has removed that build; the link now returns
+403. This is not a broken installer and not a filesystem problem. Use a file you
+already have:
+
+```sh
+sha256sum ~/Downloads/Install_rekordbox_x64_7_2_18.zip
+# expect b89e36879dcb1dfb34fd245f55a20f993f72d6aed31a21f841a29e125e69a1a3
+./install.sh --install-rekordbox --rekordbox-exe ~/Downloads/Install_rekordbox_x64_7_2_18.zip
+```
+
+If the file is gone too, see [Supplying the file yourself](#supplying-the-file-yourself).
+The interactive installer offers a file picker for exactly this case. Do not
+"fix" it by installing 7.2.19, which crashes on this Wine stack.
 
 **"Unexpected application error" right after startup.**
 You are running an unmeasured rekordbox build. Check with `./install.sh --verify`;
