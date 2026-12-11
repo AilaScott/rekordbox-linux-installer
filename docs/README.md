@@ -14,75 +14,23 @@ controller access.
 
 ---
 
-## Before you start: the caveats that matter
+## Before you start
 
-- **Controllers are confirmed on a DDJ-400 and an FLX4.** Upstream's
-  measurements use a DDJ-400. The FLX4 (`2b73:0045`) has since passed a full
-  performance pass on Zorin OS 18.2 with rekordbox 7.2.18—detection, PC MASTER
-  OUT, jog wheels, LEDs, pads, FX, and hot cues—with no per-device rule. Other
-  hardware is untested. The installer still does not hardcode a DDJ-400 product
-  ID, and treats controller setup as optional.
-- **USB export has been read by a real deck once.** A FAT32 stick freshly
-  exported from rekordbox 7.2.18 on Linux—never written by Windows—loaded its
-  full library and played every track without failure on an **XDJ-AZ running
-  firmware 1.30** (user-confirmed). That is one deck on one firmware; other
-  players and firmware versions are untested, and upstream has not measured
-  export. Exported sticks are still validated *structurally* with upstream's
-  `pdbcheck.py`. That catches a corrupt database; it cannot promise playback on
-  your deck, but Windows is not required to make the stick readable.
-- **rekordbox 7.2.19 crashes on this Wine stack.** It is not a version upstream
-  has measured, and it dies with *"Unexpected application error"* during
-  startup. The installer therefore defaults to the newest **measured** build,
-  7.2.18, and refuses unmeasured releases unless you pass
-  `--allow-unmeasured`. The crash is a JUCE `TypefaceCache` singleton returning
-  null; it is not a broken package or a missing font.
+- **Controllers are confirmed on a DDJ-400 (upstream) and an FLX4**
+  (`2b73:0045`: a full performance pass on Zorin OS 18.2 with 7.2.18, no
+  per-device rule). Other hardware is untested.
+- **USB export has been read by a real deck once**: a FAT32 stick exported from
+  7.2.18 on Linux, never touched by Windows, played every track on an **XDJ-AZ
+  on firmware 1.30**. One deck and one firmware; everything else is untested.
+  rekordbox accepts **FAT32 only** — exFAT is rejected as badly formatted.
+- **rekordbox 7.2.19 crashes** at startup on this Wine stack. The installer
+  therefore installs the measured build, **7.2.18**, and refuses newer builds
+  unless you pass `--allow-unmeasured`. For the same reason, decline
+  rekordbox's own update prompt.
 
-All three caveats are printed again at the end of every install and verification.
+All of this is printed again at the end of every install and verification.
 
 ---
-
-## What it installs
-
-| Piece | Native (Arch / Debian / Fedora) | Docker fallback |
-|---|---|---|
-| Runtime | MrNorm's package, with Wine **inside the package** | `rekordbox-wine` image from lewinfox |
-| Launcher | `/usr/bin/rekordbox-wine` | `run.sh` from the checkout |
-| Wrapper | `~/.local/bin/rekordbox` | same |
-| Menu entry | `~/.local/share/applications/rekordbox.desktop` | same |
-| Icon | `~/.local/share/icons/hicolor/<size>/apps/rekordbox.png` | same |
-| Desktop shortcut | `~/Desktop/rekordbox.desktop` (or your `xdg-user-dir DESKTOP`) | same |
-| Controller access | upstream's vendor-wide udev rule, plus a per-device rule if you ask | per-device rule written on the host |
-| USB stick access | `60-rekordbox-usb-access.rules`: `uaccess` on USB-bus `vfat` partitions | same host rule |
-| Support files | `~/.local/share/rekordbox-linux-installer` | same, plus the checkout |
-
-System Wine is never used. The wrapper execs either the package's own launcher
-or `run.sh`, and the `.desktop` `Exec` always points at the wrapper—never at
-`wine`.
-
-The icon is the rekordbox mark from the app itself, composited onto the
-vendor's own background colour (`#1B1A1F`) so it stays legible on light and
-dark panels. It is installed at eight sizes; the menu and the shortcut both
-reference it by name (`Icon=rekordbox`). If a session has no Desktop directory,
-the shortcut is skipped rather than inventing `~/Desktop`. On GNOME, the first
-launch asks you to right-click → **Allow Launching**; the installer sets the
-trust flag where it can, but GNOME keeps its own record.
-
-## Requirements
-
-| Backend | Detected by | Needs | First install takes |
-|---|---|---|---|
-| Arch | `pacman` | `curl` (the release installer handles the rest) | 2–5 min |
-| Debian/Ubuntu | `apt-get` | `git`, `curl`, build tools (installed for you) | 20–60 min |
-| Fedora | `dnf` | `git`, `curl`, `rpm-build` (installed for you) | 20–60 min |
-| Docker | `docker` | `docker`, `make`, `git`, a reachable daemon, `/dev/snd` | 15–30 min |
-
-The Debian and Fedora timings are real: those paths compile the pinned Wine
-from source. On Arch the default path downloads upstream's prebuilt,
-SHA256-verified package, so it is fast. `--from-source` is available there if
-you want to build it yourself.
-
-`curl` and `unzip` are needed only when the installer fetches rekordbox itself,
-which is how it downloads a measured build and unpacks the vendor zip.
 
 ## Quick start
 
@@ -115,176 +63,170 @@ or call the wrapper by its full path: `~/.local/bin/rekordbox`.
 
 ---
 
+## Installing rekordbox itself
+
+The package is the Wine runtime, not rekordbox. You need a Windows installer file
+for one specific build, **7.2.18**. This project does not redistribute it.
+
+### 1. Get the file
+
+If you do not already have `Install_rekordbox_x64_7_2_18.zip`, Uptodown keeps an
+archive of older Windows builds:
+
+<https://rekordbox.en.uptodown.com/windows/versions>
+
+It is an **unofficial mirror**, not affiliated with AlphaTheta or this project,
+and it may disappear. Take the **zip**, not any bundled downloader, and ignore
+the site's other offers. AlphaTheta's licence still governs the software.
+
+The installer also tries the vendor's own archive first, but that only ever holds
+the current release, so 7.2.18 is usually gone from it. When that happens it
+offers a file picker.
+
+### 2. Check it
+
+```sh
+sha256sum ~/Downloads/Install_rekordbox_x64_7_2_18.zip
+```
+
+It must print exactly this:
+
+```
+b89e36879dcb1dfb34fd245f55a20f993f72d6aed31a21f841a29e125e69a1a3
+```
+
+If it does not, stop. That is the wrong file, a truncated download, or something
+this project never measured.
+
+### 3. Install it
+
+```sh
+./install.sh --rekordbox-exe ~/Downloads/Install_rekordbox_x64_7_2_18.zip
+```
+
+That is the whole command; `--rekordbox-exe` implies `--install-rekordbox`. You
+can also just run `./install.sh` and answer yes when it offers, then pick the zip
+in the file dialog.
+
+The filename does not have to match — a zip is identified by its SHA256 — but
+keeping the version in the name helps when you have several. A zip whose hash
+does not match the pin is refused.
+
+### Do not accept rekordbox's update prompt
+
+When rekordbox offers to update itself, decline it. The update installs a newer
+build under `Program Files/rekordbox/`, the launcher starts the highest version
+it finds, and that build crashes at startup on this Wine stack. 7.2.18 is the
+version upstream has measured; stay on it.
+
+If you already accepted an update, move that build aside and reinstall 7.2.18:
+
+```sh
+mv "…/prefix/drive_c/Program Files/rekordbox/rekordbox <version>" \
+   "…/prefix/drive_c/Program Files/rekordbox/rekordbox <version>-old"
+./install.sh --rekordbox-exe ~/Downloads/Install_rekordbox_x64_7_2_18.zip
+```
+
+That is also how you switch builds in general: rekordbox never downgrades in
+place, and the launcher always picks the highest directory.
+
+`--allow-unmeasured` installs whatever the vendor currently publishes, at your
+risk. `--non-interactive` never opens the picker: it prints the filename and hash
+it expects and stops.
+
+---
+
+## Requirements
+
+| Backend | Detected by | Needs | First install takes |
+|---|---|---|---|
+| Arch | `pacman` | `curl` (the release installer handles the rest) | 2–5 min |
+| Debian/Ubuntu | `apt-get` | `git`, `curl`, build tools (installed for you) | 20–60 min |
+| Fedora | `dnf` | `git`, `curl`, `rpm-build` (installed for you) | 20–60 min |
+| Docker | `docker` | `docker`, `make`, `git`, a reachable daemon, `/dev/snd` | 15–30 min |
+
+Debian and Fedora compile the pinned Wine from source, which is why they are
+slow. Arch downloads upstream's prebuilt, SHA256-verified package.
+
+## What it installs
+
+| Piece | Native (Arch / Debian / Fedora) | Docker fallback |
+|---|---|---|
+| Runtime | MrNorm's package, with Wine **inside the package** | `rekordbox-wine` image from lewinfox |
+| Launcher | `/usr/bin/rekordbox-wine` | `run.sh` from the checkout |
+| Wrapper | `~/.local/bin/rekordbox` | same |
+| Menu entry | `~/.local/share/applications/rekordbox.desktop` | same |
+| Icon | `~/.local/share/icons/hicolor/<size>/apps/rekordbox.png` | same |
+| Desktop shortcut | `~/Desktop/rekordbox.desktop` (or your `xdg-user-dir DESKTOP`) | same |
+| Controller access | upstream's vendor-wide udev rule, plus a per-device rule if you ask | per-device rule written on the host |
+| USB stick access | `60-rekordbox-usb-access.rules`: `uaccess` on USB-bus `vfat` partitions | same host rule |
+| Support files | `~/.local/share/rekordbox-linux-installer` | same, plus the checkout |
+
+System Wine is never used. The wrapper execs either the package's own launcher
+or `run.sh`, and the `.desktop` `Exec` always points at the wrapper—never at
+`wine`.
+
+The icon is the rekordbox mark from the app itself, installed at eight sizes so
+it looks sharp in the menu, the dock and the taskbar. On GNOME, a desktop
+shortcut needs a one-time right-click → **Allow Launching**; the installer sets
+the trust flag where it can, but GNOME keeps its own record. If your session has
+no Desktop directory, the shortcut is skipped rather than inventing `~/Desktop`.
+
 ## How the host is chosen
 
 Detection order is `pacman` → `apt-get` → `dnf` → Docker, because the package
-manager is a more reliable signal than the distribution name. Manjaro, Pop!\_OS,
-Nobara and friends inherit the right parent automatically.
-
-The installer also classifies how far outside upstream's tested matrix your host
-is, and changes how hard it argues with you:
-
-| Tier | Meaning | Behaviour |
-|---|---|---|
-| Verified | In upstream's CI (Arch, Debian 13, Fedora 43) | Proceeds |
-| Expected | Same generation, untested (Ubuntu 24.04+, Fedora 44+, Arch derivatives) | Warns, asks once |
-| Plausible | Older or unknown base (Ubuntu 22.04, Debian 12, derivatives) | Offers Docker, or `--force` |
-| Too old | Below what the Wine runtime supports | Requires Docker or `--force` |
-
-Immutable Fedora hosts (`rpm-ostree`, e.g. Silverblue, Bazzite, Nobara) are
-treated as plausible: a layered package may not survive an image update, so
-Docker is the better answer there.
-
-`--backend arch|debian|fedora|docker` overrides detection entirely.
+manager is a better signal than the distribution name; Manjaro, Pop!\_OS and
+Nobara inherit their parent automatically. Hosts outside upstream's tested set
+(Arch, Debian 13, Fedora 43) are warned, and one too old for the bundled Wine is
+offered Docker instead — as are immutable Fedora hosts (`rpm-ostree`), where a
+layered package may not survive an image update. `--backend` overrides detection
+and `--force` proceeds anyway.
 
 ---
 
 ## Controllers
 
-Upstream's package ships a vendor-wide rule for Pioneer/AlphaTheta
-(`idVendor 2b73`). Every Pioneer controller is covered by it, including the
-FLX4, with no configuration. The installer detects that rule and leaves it
-alone. When it is present, the installer does not ask for a VID:PID: a
-device-specific rule would only duplicate coverage.
+Upstream's package ships a vendor-wide udev rule for Pioneer/AlphaTheta
+(`idVendor 2b73`). It covers every Pioneer controller, including the FLX4, with
+no configuration. The installer detects it and leaves it alone, and does not ask
+for a VID:PID when it is present.
 
 The FLX4 has been through a full performance pass on Zorin OS 18.2 with
 rekordbox 7.2.18 (detection, PC MASTER OUT, jog wheels, LEDs, pads, FX, hot
-cues). Upstream's own measurements still use a DDJ-400, and other hardware is
-untested.
+cues). Upstream's own measurements use a DDJ-400. Other hardware is untested.
 
-Pass a VID:PID when your controller is not covered—a different vendor, a
-distro without the package's rule, or the Docker path where nothing is installed
-system-wide:
+If your controller is not covered — a different vendor, a distro without the
+package's rule, or the Docker path where nothing is installed system-wide —
+pass its ID:
 
 ```sh
 ./install.sh --controller-vid-pid 2b73:0045
 ```
 
-That writes `/etc/udev/rules.d/60-rekordbox-controller-2b73-0045.rules`. The
-`60-` prefix is load-bearing: systemd applies `TAG+="uaccess"` in
-`73-seat-late.rules`, so a rule numbered above 73 parses cleanly and grants
-nothing. Upstream shipped a `99-` rule for a while and it silently did nothing.
-
-After the rule is written, unplug and replug the controller. Under Docker, plug
-it in **before** launching: the container only sees devices present at start
-(sticks plugged in later are fine—`devmirror` mirrors those).
+Then unplug and replug the controller. Under Docker, connect it **before**
+launching: the container only sees devices present at start.
 
 ## USB export
 
 rekordbox accepts **FAT32 only**. Wine cannot report an exFAT volume as a valid
-removable drive, so rekordbox rejects it as badly formatted. The installer
-warns if it sees a non-FAT32 removable drive mounted, but it will not format
-anything—back up and reformat yourself, deliberately.
+removable drive, so rekordbox rejects it as badly formatted. The installer warns
+when it sees a non-FAT32 removable drive but never formats anything — back up and
+reformat yourself, deliberately.
 
-Wine also has to read the partition's FAT boot sector to learn the volume
-serial. On a default desktop the block device is `root:disk` while `udisks`
-only grants you the mounted filesystem, so the installer adds a scoped udev
-rule (`60-rekordbox-usb-access.rules`: USB-bus `vfat` partitions get
-`uaccess`). Without it rekordbox shows a good stick as an inaccessible device;
-see [Troubleshooting](#troubleshooting). Opt out with `--no-usb-access`.
+Wine also has to read the partition's FAT boot sector to learn the volume serial.
+On a default desktop you may not have permission to do that, and rekordbox then
+shows a perfectly good stick as an inaccessible device. The installer adds a
+scoped udev rule (`60-rekordbox-usb-access.rules`) that fixes it; opt out with
+`--no-usb-access`. See [Troubleshooting](#troubleshooting) if it still fails.
 
-After exporting, verification runs `pdbcheck.py` against any mounted
+After exporting, verification runs upstream's `pdbcheck.py` against any mounted
 `PIONEER/rekordbox/export.pdb` and reports whether the database is structurally
-sound.
-
-The export is written entirely by rekordbox under Wine; Windows never touches
-the stick. The one hardware pass so far is a `NO NAME` FAT32 stick exported from
-rekordbox 7.2.18 on Linux, which an **XDJ-AZ on firmware 1.30** loaded and
-played with no track failures. `pdbcheck.py` still cannot prove that for your
-player, so treat the structural verdict as a smoke test, not a guarantee.
+sound. The one hardware pass so far is a `NO NAME` stick exported from 7.2.18 on
+Linux: an **XDJ-AZ on firmware 1.30** loaded and played every track. That is one
+deck on one firmware, so treat the structural verdict as a smoke test, not a
+guarantee.
 
 ---
-
-## Installing rekordbox itself
-
-The package contains rekordbox's Wine runtime, not rekordbox. You need an
-installer file for a Windows build, and this project does not redistribute it.
-
-The installer targets the newest build upstream has measured, currently
-**7.2.18**. It uses a local copy when one is present, then tries the vendor's
-archive. If neither works, it opens a file picker so you can point at a file you
-already have, and prints the exact filename and SHA256 it expects:
-
-```sh
-rekordbox --install          # same as running the installer with --install-rekordbox
-```
-
-`--install-rekordbox` makes the installer do it without asking, which is useful
-for unattended runs. Under `--non-interactive` the download and the picker are
-skipped unless you pass one of the flags below.
-
-### The vendor archive is not permanent
-
-The ver. 7 FAQ keeps a **rolling** archive:
-
-<https://rekordbox.com/en/support/faq/v7/#faq-q700017>
-
-At most it carries the previous release. Older builds are deleted outright and
-their CDN links return HTTP 403; the installer detects that, discards its cached
-copy of the page, and says so. At the time of writing the archive lists
-**7.2.20 only** — 7.2.17 and 7.2.18 are gone. Treat the measured build as
-something to keep, not something the vendor will always serve.
-
-### Supplying the file yourself
-
-If you still have the zip, check it and pass it directly:
-
-```sh
-sha256sum ~/Downloads/Install_rekordbox_x64_7_2_18.zip
-# 7.2.18  b89e36879dcb1dfb34fd245f55a20f993f72d6aed31a21f841a29e125e69a1a3
-# 7.2.17  518fb7d11d0484715420f410d29eb7b406d7c18cfee7bf68fb613321c8b8b181
-
-./install.sh --install-rekordbox --rekordbox-exe ~/Downloads/Install_rekordbox_x64_7_2_18.zip
-```
-
-A zip is identified by its SHA256, so the filename does not have to match. A zip
-whose hash does not match its pin is refused by the picker, and a `.exe` cannot
-be pin-checked at all — pass one only if you trust where it came from. For a
-build with no pin (an older mirror copy, say), the picker reads the version from
-the filename, so rename the file to `Install_rekordbox_x64_<version>.zip`.
-
-If you no longer have the file, **Uptodown** keeps an archive of older Windows
-builds: <https://rekordbox.en.uptodown.com/windows/versions>. It is an
-**unofficial mirror**, not affiliated with AlphaTheta or this project, and it
-may disappear without notice. Its 7.2.18 zip has the same SHA256 as the pin
-above. Download the **zip**, not any bundled downloader, verify the hash, then
-install it. It lists 7.2.18, 7.2.16 and older — **not 7.2.17**. AlphaTheta's
-licence still governs the software; this project only tells you where a copy is
-and how to check it.
-
-### Which version gets installed
-
-| Invocation | Result |
-|---|---|
-| no version flag | newest measured build (7.2.18): local copy, vendor archive, then picker |
-| `--rekordbox-version X` | that build: local copy first, then the vendor archive |
-| `--rekordbox-exe PATH` | that exact file, no download |
-| unmeasured version | refused unless `--allow-unmeasured` |
-| `--allow-unmeasured` with no version | measured build if available; otherwise the newest build the vendor lists |
-
-That last row is the deliberate escape hatch: 7.2.19 crashed at startup on this
-Wine stack, so it is not the default. It does not mean 7.2.20 is safe — upstream
-has not measured it either, and nobody here has tested it.
-
-```sh
-./install.sh --install-rekordbox                          # newest measured (7.2.18)
-./install.sh --install-rekordbox --rekordbox-version 7.2.18   # this exact build
-./install.sh --install-rekordbox --rekordbox-exe ~/Downloads/Install_rekordbox_x64_7_2_18.zip
-./install.sh --install-rekordbox --allow-unmeasured       # newest listed, at your risk
-```
-
-Naming `--rekordbox-version 7.2.17` still works, but only with a local copy: the
-vendor no longer serves it and Uptodown does not list it.
-
-Switching to a different build is not an in-place downgrade: rekordbox installs
-itself into `Program Files/rekordbox/<version>`, and the launcher picks the
-highest directory. Move the current one aside first, then install the older one:
-
-```sh
-mv "…/prefix/drive_c/Program Files/rekordbox/rekordbox 7.2.19" \
-   "…/prefix/drive_c/Program Files/rekordbox/rekordbox 7.2.19-old"
-./install.sh --install-rekordbox --rekordbox-exe ~/Downloads/Install_rekordbox_x64_7_2_18.zip
-```
 
 ## Everyday commands
 
@@ -301,26 +243,36 @@ Installer commands:
 ./install.sh --verify             # verify an existing installation
 ./install.sh --repair             # rewrite wrapper, menu entry, udev rules
 ./install.sh --reinstall          # install again
-./install.sh --install-rekordbox  # newest measured rekordbox build
-./install.sh --rekordbox-version 7.2.18
+./install.sh --install-rekordbox  # install 7.2.18, or prompt for the file
 ./install.sh --uninstall          # remove what this installer created
 ```
 
 Re-running `./install.sh` on an installed system offers verify / repair /
 reinstall / cancel instead of silently reinstalling. A bare `rekordbox --install`
-is routed through this installer, so the measured-version check applies there
-too; `rekordbox --install /path/to/Installer.exe` still passes straight through
-to the launcher.
+is routed through this installer, so the version check applies there too;
+`rekordbox --install /path/to/Installer.exe` passes straight through.
 
-The installer copies itself to `~/.local/share/rekordbox-linux-installer`, so
-the wrapper and menu entry keep working after you delete the checkout. That copy
-is a snapshot, though: running its `install.sh` re-execs the checkout recorded at
-install time, so repairs use current code. If the checkout is gone, the snapshot
-runs standalone and says so.
+The installer copies itself to `~/.local/share/rekordbox-linux-installer`, so the
+wrapper and menu entry survive deleting the checkout. That copy re-runs the
+checkout recorded at install time, so repairs use current code; if the checkout is
+gone it runs standalone and says so.
 
 ---
 
 ## Troubleshooting
+
+**rekordbox offered an update, and now it crashes at startup.**
+That is the update. Rekordbox installs the new build alongside the old one and
+the launcher starts the highest version, which this Wine stack cannot run. Move
+it aside and reinstall 7.2.18:
+
+```sh
+mv "…/prefix/drive_c/Program Files/rekordbox/rekordbox <version>" \
+   "…/prefix/drive_c/Program Files/rekordbox/rekordbox <version>-old"
+./install.sh --rekordbox-exe ~/Downloads/Install_rekordbox_x64_7_2_18.zip
+```
+
+Decline the prompt next time. `./install.sh --verify` names what is installed.
 
 **The menu shows two rekordbox entries.**
 Upstream installs a system-wide `rekordbox (Wine)` entry. The installer hides it
@@ -456,25 +408,24 @@ A step that prints nothing for more than five minutes is worth a look at the log
 Ctrl-C stops it; rerunning cleans the checkout and starts that step again.
 `RBR_HEARTBEAT_SECONDS=10 ./install.sh` makes the progress line tick more often.
 
-**The installer cannot find or download rekordbox 7.2.18.**
-The vendor rotates its archive and has removed that build; the link now returns
-403. This is not a broken installer and not a filesystem problem. Use a file you
-already have:
+**The installer cannot download rekordbox 7.2.18.**
+The vendor removes old builds from its archive, so this is expected, not broken.
+Use a file you already have, or get one as described in
+[Installing rekordbox itself](#installing-rekordbox-itself):
 
 ```sh
 sha256sum ~/Downloads/Install_rekordbox_x64_7_2_18.zip
 # expect b89e36879dcb1dfb34fd245f55a20f993f72d6aed31a21f841a29e125e69a1a3
-./install.sh --install-rekordbox --rekordbox-exe ~/Downloads/Install_rekordbox_x64_7_2_18.zip
+./install.sh --rekordbox-exe ~/Downloads/Install_rekordbox_x64_7_2_18.zip
 ```
 
-If the file is gone too, see [Supplying the file yourself](#supplying-the-file-yourself).
-The interactive installer offers a file picker for exactly this case. Do not
-"fix" it by installing 7.2.19, which crashes on this Wine stack.
+The interactive installer offers a file picker for exactly this case.
 
 **"Unexpected application error" right after startup.**
-You are running an unmeasured rekordbox build. Check with `./install.sh --verify`;
-it names the installed version and the newest measured one. Install a measured
-build as described in [Installing rekordbox itself](#installing-rekordbox-itself).
+You are running a build this Wine stack cannot run, usually because rekordbox
+updated itself. Check with `./install.sh --verify`; it names the installed
+version and the newest measured one. Then follow
+[Installing rekordbox itself](#installing-rekordbox-itself).
 
 ---
 

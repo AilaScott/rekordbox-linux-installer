@@ -107,13 +107,16 @@ Caveats:
     been touched by Windows. One deck, one firmware; other hardware is untested.
     pdbcheck.py validates the database structure, not playback.
   * rekordbox accepts FAT32 USB sticks only; exFAT is rejected.
-  * rekordbox: upstream has measured 7.2.17 and 7.2.18, and this installer
-    defaults to the newest of those. rekordbox 7.2.19 is NOT measured and
-    produced "unexpected application error" at startup on this Wine stack.
-    Unmeasured releases are refused unless --allow-unmeasured is given.
-    The vendor archive keeps at most one previous build and can drop a measured
-    build entirely; if it does, supply the file with --rekordbox-exe.
+  * rekordbox: upstream has measured 7.2.18, and this installer installs that
+    build. rekordbox 7.2.19 is NOT measured and produced "unexpected application
+    error" at startup on this Wine stack. Unmeasured releases are refused unless
+    --allow-unmeasured is given. The vendor archive keeps at most one previous
+    build and can drop a measured build entirely; if it does, supply the file
+    with --rekordbox-exe.
     Archive: https://rekordbox.com/en/support/faq/v7/#faq-q700017
+  * Updates: decline rekordbox's own update prompt. It installs a newer build,
+    the launcher starts the highest version it finds, and that build crashes on
+    this Wine stack. Stay on 7.2.18.
 EOF
 }
 
@@ -368,9 +371,11 @@ maybe_install_rekordbox() {
         if [[ $REKORDBOX_EXE == *.zip ]]; then
             listed=$(rekordbox_known_sha256 "$version" || true)
             if [[ -n $listed && $(file_sha256 "$REKORDBOX_EXE") != "$listed" ]]; then
-                warn "the zip's SHA256 does not match the pinned value for $version"
-                note "Installing it anyway because you named it explicitly. If you did"
-                note "not expect that, stop and check where the file came from."
+                die "that zip is not the measured rekordbox $version build.
+       expected $listed
+       got      $(file_sha256 "$REKORDBOX_EXE")
+       Check where the file came from. If you trust it and it is only a repack,
+       unpack it and pass the .exe instead: --rekordbox-exe /path/to/installer.exe"
             elif [[ -z $listed ]]; then
                 warn "no pinned SHA256 for rekordbox $version; the zip cannot be verified"
             fi

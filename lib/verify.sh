@@ -349,6 +349,8 @@ print_caveats() {
     note "USB media: rekordbox accepts FAT32 only. exFAT is rejected as badly formatted."
     note "Version: rekordbox 7.2.19 is unmeasured and produced \"unexpected application"
     note "error\" at startup on this Wine stack. Install a measured build (7.2.18) instead."
+    note "Updates: if rekordbox offers to update itself, decline. It installs a newer"
+    note "build that crashes here, and the launcher would start that instead of 7.2.18."
 }
 
 verify_main() {

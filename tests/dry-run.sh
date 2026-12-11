@@ -146,8 +146,15 @@ else
 fi
 if [[ $help_out == *"keeps 7.2.17 and"* ]]; then
     fail "--help still claims the archive keeps 7.2.17 and 7.2.18"
+elif [[ $help_out == *7.2.17* ]]; then
+    fail "--help still names 7.2.17"
 else
     ok "--help makes no stale archive claim"
+fi
+if [[ $help_out == *"decline rekordbox's own update prompt"* ]]; then
+    ok "--help warns about rekordbox's update prompt"
+else
+    fail "--help does not warn about rekordbox's update prompt"
 fi
 
 if [[ -e $WINE_CALLED ]]; then
@@ -180,6 +187,8 @@ if ! "$ROOT/install.sh" --verify --dry-run >"$verify_out" 2>&1; then
     fail "--verify --dry-run exited non-zero"
 elif grep -qE 'build-deb\.sh|build-rpm\.sh|make container|makepkg' "$verify_out"; then
     fail "--verify --dry-run started a backend build"
+elif ! grep -q "if rekordbox offers to update itself, decline" "$verify_out"; then
+    fail "--verify does not warn about rekordbox's update prompt"
 else
     ok "--verify --dry-run"
 fi
@@ -255,6 +264,18 @@ elif grep -q 'has NOT been measured' "$TMP/policy-718.out"; then
     fail "7.2.18 was treated as unmeasured"
 else
     ok "--rekordbox-version 7.2.18 resolves to a download"
+fi
+
+# A named zip is still checked against its pin: naming a file is not consent to
+# install bytes that were never measured.
+printf 'not the measured build\n' >"$TMP/Install_rekordbox_x64_7_2_18.zip"
+if policy_run "$TMP/policy-badzip.out" \
+    --rekordbox-exe "$TMP/Install_rekordbox_x64_7_2_18.zip"; then
+    fail "a zip that does not match its pinned SHA256 was accepted"
+elif ! grep -q 'is not the measured rekordbox 7.2.18 build' "$TMP/policy-badzip.out"; then
+    fail "the zip refusal did not explain the mismatch"
+else
+    ok "a zip that does not match its pin is refused"
 fi
 
 if ((failures > 0)); then

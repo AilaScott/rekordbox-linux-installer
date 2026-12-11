@@ -22,9 +22,7 @@ When it finishes, launch rekordbox from your application menu, or run:
 rekordbox
 ```
 
-### If `~/.local/bin` is not on your `PATH`
-
-The installer warns about this. Either add it:
+If `~/.local/bin` is not on your `PATH`, either add it:
 
 ```sh
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
@@ -32,12 +30,24 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 
 or call the wrapper by its full path: `~/.local/bin/rekordbox`.
 
-### rekordbox itself
+### Installing rekordbox itself
 
-The package is the Wine runtime, not rekordbox. The installer targets the newest
-measured build, **7.2.18**; the vendor removes old builds from its archive
-without notice, so it may ask you to point at an installer zip you already have.
-See [Installing rekordbox itself](docs/README.md#installing-rekordbox-itself).
+The package is the Wine runtime, not rekordbox. The installer installs one
+specific build, **7.2.18** — the only one upstream has measured. If the vendor no
+longer serves it, point at a copy you already have:
+
+```sh
+./install.sh --rekordbox-exe ~/Downloads/Install_rekordbox_x64_7_2_18.zip
+```
+
+No file? Uptodown keeps older Windows builds:
+
+<https://rekordbox.en.uptodown.com/windows/versions>
+
+That is an **unofficial mirror**, not affiliated with AlphaTheta or this
+project. Take the zip, not any bundled downloader. The installer checks it
+against the expected SHA256 and refuses anything else; the hash and the manual
+check are in [Installing rekordbox itself](docs/README.md#installing-rekordbox-itself).
 
 ---
 
@@ -48,8 +58,8 @@ backend: MrNorm's native package on Arch/Debian/Fedora, or lewinfox's container
 as a fallback. Then it installs a launcher wrapper, a menu entry and desktop
 shortcut with the rekordbox logo, and controller access.
 
-**Read [docs/README.md](docs/README.md) for the support matrix, caveats,
-troubleshooting, and uninstall instructions.**
+**Read [docs/README.md](docs/README.md) for requirements, troubleshooting, and
+uninstall instructions.**
 
 Three things to know up front:
 
@@ -59,9 +69,10 @@ Three things to know up front:
 - USB export has one user-confirmed hardware pass: an **XDJ-AZ on firmware
   1.30** loaded and played every track from a Linux-exported FAT32 stick. Other
   decks and firmware are untested. rekordbox accepts **FAT32 only**.
-- rekordbox **7.2.19 crashes** on this Wine stack (unmeasured release). The
-  installer picks the newest measured build, **7.2.18**, and refuses unmeasured
-  versions unless you pass `--allow-unmeasured`.
+- rekordbox **7.2.19 crashes** on this Wine stack. The installer installs the
+  measured build, **7.2.18**, and refuses newer ones unless you pass
+  `--allow-unmeasured`. **Decline rekordbox's update prompt** for the same
+  reason; it installs a build this Wine stack cannot run.
 
 ## Confirmed on hardware
 
@@ -69,7 +80,7 @@ Three things to know up front:
 |---|---|
 | DDJ-400 | **Upstream-measured**: detection, PC MASTER OUT, jog wheels, LEDs, pads, FX, hot cues |
 | FLX4 (`2b73:0045`) | **User-confirmed** full performance pass on Zorin OS 18.2 with rekordbox 7.2.18, no per-device rule |
-| XDJ-AZ, firmware 1.30 | **User-confirmed** export: loaded a `NO NAME` FAT32 stick exported from rekordbox 7.2.18 on Linux—never touched by Windows—and played every track with no failures |
+| XDJ-AZ, firmware 1.30 | **User-confirmed** export: a Linux-written FAT32 stick played every track, with no failures |
 
 Rows marked user-confirmed are not upstream measurements. Everything not listed
 here is untested; send a report if you test another device.

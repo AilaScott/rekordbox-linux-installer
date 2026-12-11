@@ -493,7 +493,8 @@ After any backend completes, run:
    structural verdict. A `FAIL:` line or an out-of-range table fails; the
    demo-track probes being absent does not, because they only exist in
    upstream's fixture (upstream issue #7).
-8. Print the three caveats and a structured summary suitable for a bug report.
+8. Print the caveats (controller status, USB export, FAT32, the 7.2.19 crash and
+   the update-prompt warning) and a structured summary suitable for a bug report.
 
 ### 6.11 `lib/rekordbox-version.sh` — Which rekordbox build
 
@@ -563,10 +564,13 @@ is recognised. An unpinned (newly measured) version downloads, prints its hash,
 and is not refused — otherwise every vendor release would need a code change
 before anyone could install it.
 
-**Third-party mirrors are documentation-only.** `docs/README.md` may name
-Uptodown's versions page as an unofficial source (its 7.2.18 zip matches the
-pin), but the installer never scrapes or auto-downloads from it. Docs must label
-it unofficial, require SHA256 verification, and mention that it lacks 7.2.17.
+**Third-party mirrors are documentation-only.** `README.md` and
+`docs/README.md` name Uptodown's versions page as an unofficial source (its
+7.2.18 zip matches the pin), but the installer never scrapes or auto-downloads
+from it. User docs must label it unofficial, require SHA256 verification, and
+tell the reader to take the zip rather than a bundled downloader. Keep the
+landing page to one short paragraph and the link to the versions page, never a
+file.
 
 `templates/rekordbox.wrapper.in` sends a bare `--install` or `--latest` back
 through the installer, so the launcher cannot bypass the gate. An explicit
@@ -630,8 +634,10 @@ Work is complete when all of the following hold:
 - [ ] The default rekordbox install target is the newest **measured** build. It is taken from a local file, a hash-verified zip, or the vendor's rolling archive; when the vendor has dropped it the installer prints the filename and pin and offers a file picker, and `tests/version.sh` proves the index, 403 handling, and policy offline.
 - [ ] A dropped measured build does not fail a normal install: the interactive offer skips rekordbox and verification still runs, while an explicit `--install-rekordbox` exits non-zero with the supply-own hint. `--non-interactive` never opens a picker.
 - [ ] `--allow-unmeasured` with no version falls back to the newest build the vendor lists when the measured build is not downloadable; it still requires the flag.
-- [ ] A zip chosen through `--rekordbox-exe` or the picker is identified by its SHA256, so a mirror's differently-named copy works; a pin mismatch is refused by the picker.
-- [ ] Docs name Uptodown's versions page only as an unofficial mirror, require hash verification, and state that it lacks 7.2.17; the installer never scrapes or auto-downloads from it.
+- [ ] A zip chosen through `--rekordbox-exe` or the picker is identified by its SHA256, so a mirror's differently-named copy works; a pin mismatch is refused either way, and the refusal names the expected and received hashes.
+- [ ] Docs name Uptodown's versions page only as an unofficial mirror, require hash verification, and tell the reader to download the zip rather than a bundled downloader; the installer never scrapes or auto-downloads from it.
+- [ ] User docs keep to one build: 7.2.18 is the version to install, 7.2.19 is named once as the reason not to update, and no other version number appears.
+- [ ] The update-prompt warning appears in `README.md`, `docs/README.md`, `--help`, and `print_caveats`, including the remedy (move the newer build aside, reinstall 7.2.18).
 - [ ] An unmeasured release (e.g. 7.2.19) is refused without `--allow-unmeasured`, and `--force` does not override that (`tests/dry-run.sh`).
 - [ ] Long steps announce their expected duration, tick elapsed time, and honour `--dry-run` with a single `+` line (`run_long`).
 - [ ] README surfaces the controller status precisely (DDJ-400 upstream-measured; FLX4 user-confirmed full pass, upstream-unmeasured; other hardware untested), plus the one-deck USB export result (XDJ-AZ, firmware 1.30; upstream-unmeasured, other hardware untested) and 7.2.19-crashes, and all are printed at install time.
@@ -707,7 +713,7 @@ These were open when the spec was written; they are answered here against the
 - Implement backends in order of confidence: Arch → Debian → Fedora → Docker.
 - Run `bash tests/all.sh` after every backend change.
 - **Do not invent upstream behavior.** If a script name or path differs from this document, update the document and the code together.
-- Surface the caveats (controller status: DDJ-400 upstream-measured, FLX4 user-confirmed but upstream-unmeasured, other hardware untested; USB export user-confirmed on one XDJ-AZ running firmware 1.30, upstream-unmeasured, other decks untested; 7.2.19 crashes) in user-facing output, not just the README.
+- Surface the caveats (controller status: DDJ-400 upstream-measured, FLX4 user-confirmed but upstream-unmeasured, other hardware untested; USB export user-confirmed on one XDJ-AZ running firmware 1.30, upstream-unmeasured, other decks untested; 7.2.19 crashes; decline rekordbox's update prompt) in user-facing output, not just the README.
 - The `.desktop` `Exec` must resolve to the wrapper—never to Wine directly—or the system-Wine isolation guarantee is broken.
 - Desktop integration is managed but reversible: the icon, both entries and the shortcut are recorded so `--uninstall` removes only those. Never clobber a file the user wrote, and never invent `~/Desktop` when the session has none.
 - Every mutating command goes through `run()` or `sudo_run()`; that is what makes `--dry-run` trustworthy. `tests/dry-run.sh` enforces it with poisoned `wine` and `sudo` shims. Long steps go through `run_long()` for the same reason.
