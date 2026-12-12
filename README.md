@@ -3,6 +3,8 @@
 Install Pioneer DJ's rekordbox on Linux through an isolated, patched Wine—without
 touching your distribution's Wine.
 
+![Screenshot of rekordbox on Zorin OS](./screenshot.png)
+
 ## Quick start
 
 ```sh
