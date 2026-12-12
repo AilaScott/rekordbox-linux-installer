@@ -25,8 +25,8 @@ controller access.
   rekordbox accepts **FAT32 only** — exFAT is rejected as badly formatted.
 - **rekordbox 7.2.19 crashes** at startup on this Wine stack. The installer
   therefore installs the measured build, **7.2.18**, and refuses newer builds
-  unless you pass `--allow-unmeasured`. For the same reason, decline
-  rekordbox's own update prompt.
+  unless you pass `--allow-unmeasured`. DO NOT CLICK ALLOW IN THE REKORDBOX UPDATE PROMPT for this reason.
+- **For advice on installing 7.2.18** see the [Installing Rekordbox Itself](#installing-rekordbox-itself) subsection
 
 All of this is printed again at the end of every install and verification.
 
@@ -222,9 +222,7 @@ scoped udev rule (`60-rekordbox-usb-access.rules`) that fixes it; opt out with
 After exporting, verification runs upstream's `pdbcheck.py` against any mounted
 `PIONEER/rekordbox/export.pdb` and reports whether the database is structurally
 sound. The one hardware pass so far is a `NO NAME` stick exported from 7.2.18 on
-Linux: an **XDJ-AZ on firmware 1.30** loaded and played every track. That is one
-deck on one firmware, so treat the structural verdict as a smoke test, not a
-guarantee.
+Linux: an **XDJ-AZ on firmware 1.30** loaded and played every track. If you test on other decks, let me know in the Issues page!.
 
 ---
 
